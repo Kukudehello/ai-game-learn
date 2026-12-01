@@ -43,7 +43,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.10 ===",
+                "=== 灰盒逻辑自测 v0.11 ===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -136,6 +136,19 @@ namespace Xiangxia.Greybox.Editor
             Check("身法明显远于普通闪避", withArt - plain >= 2f, $"差 {withArt - plain:F1} 格，玩家可感知");
             float negative = PlayerController.ComputeDodgeDistance(baseDist, -2f, true);
             Check("负加成不会倒退位移", Mathf.Approximately(negative, 1f), $"重力类负加成时仍为 {negative:F1} 格");
+
+            float groundPlain = PlayerController.ComputeDodgeDistance(baseDist, artBonus, false, false);
+            Check("四参版地面无方向仍是普通闪避", Mathf.Approximately(groundPlain, 1f),
+                $"实际 {groundPlain:F1} 格");
+            float air = PlayerController.ComputeDodgeDistance(baseDist, artBonus, false, true);
+            Check("跳跃+闪避触发空中身法", Mathf.Approximately(air, 4f),
+                $"空中无方向身法 {air:F1} 格");
+            float airWithDir = PlayerController.ComputeDodgeDistance(baseDist, artBonus, true, true);
+            Check("空中带方向不重复叠加加成", Mathf.Approximately(airWithDir, 4f),
+                $"空中+方向键 {airWithDir:F1} 格，与空中身法一致");
+            float negativeAir = PlayerController.ComputeDodgeDistance(baseDist, -2f, false, true);
+            Check("空中负加成不倒退位移", Mathf.Approximately(negativeAir, 1f),
+                $"重力类负加成时仍为 {negativeAir:F1} 格");
         }
 
         private static void TestDensityValues()

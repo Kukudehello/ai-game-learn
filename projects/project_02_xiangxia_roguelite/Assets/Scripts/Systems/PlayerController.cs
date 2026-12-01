@@ -1,11 +1,13 @@
 using UnityEngine;
 
 // 玩家基础动作：左右移动、跳跃、闪避。
-// 身法由"方向键+闪避"触发，位移距离由身法的心法加成决定。
+// 身法由"方向键+闪避"或"跳跃+闪避"触发，位移距离由身法的心法加成决定。
 // 灰盒用程序化方块，不依赖外部素材。
 
 namespace Xiangxia.Greybox
 {
+    public enum DodgeTrigger { Normal, Direction, Air }
+
     public class PlayerController : MonoBehaviour
     {
         public float MoveSpeed = 5f;
@@ -29,6 +31,7 @@ namespace Xiangxia.Greybox
         public int DodgeEventId { get; private set; }
         public float LastDodgeDistance { get; private set; }
         public bool LastDodgeWasArt { get; private set; }
+        public DodgeTrigger LastDodgeTrigger { get; private set; }
 
         void Awake()
         {
@@ -55,20 +58,25 @@ namespace Xiangxia.Greybox
                 _grounded = false;
             }
 
-            // 闪避：普通 Shift = 固定 1 格；方向键+Shift = 身法，叠加身法心法加成。
-            // 关键区分：只有按住方向键时 CurrentArtBonus 才生效，否则两种闪避距离相同，玩家看不出身法效果。
+            // 闪避：地面无方向 = 普通闪避固定 1 格；
+            // 方向键+Shift 或 跳跃中+Shift = 身法，叠加身法心法加成。
+            // 关键区分：只有身法触发条件成立时 CurrentArtBonus 才生效。
             if (Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift))
             {
                 if (_dodgeTimer <= 0f)
                 {
                     bool withDirection = Mathf.Abs(horizontal) > 0.01f;
+                    bool inAir = !_grounded;
                     float dir = withDirection ? horizontal : 1f;
-                    float dist = ComputeDodgeDistance(DodgeDistance, CurrentArtBonus, withDirection);
+                    float dist = ComputeDodgeDistance(DodgeDistance, CurrentArtBonus, withDirection, inAir);
                     transform.position += new Vector3(dir * dist, 0f, 0f);
                     _dodgeTimer = DodgeCooldown;
 
                     LastDodgeDistance = dist;
-                    LastDodgeWasArt = withDirection;
+                    LastDodgeWasArt = withDirection || inAir;
+                    LastDodgeTrigger = inAir ? DodgeTrigger.Air
+                        : withDirection ? DodgeTrigger.Direction
+                        : DodgeTrigger.Normal;
                     DodgeEventId++;
                 }
             }
@@ -97,10 +105,16 @@ namespace Xiangxia.Greybox
         // 由 GameBootstrap 设置：当前身法提供的额外位移
         public float CurrentArtBonus { get; set; }
 
-        // 纯函数：普通闪避只给基础距离；带方向键才是身法，叠加心法加成。供自测覆盖。
+        // 纯函数：普通闪避只给基础距离；方向键身法或空中身法才叠加心法加成。供自测覆盖。
         public static float ComputeDodgeDistance(float baseDistance, float artBonus, bool withDirection)
         {
-            return withDirection ? baseDistance + Mathf.Max(0f, artBonus) : baseDistance;
+            return ComputeDodgeDistance(baseDistance, artBonus, withDirection, false);
+        }
+
+        public static float ComputeDodgeDistance(float baseDistance, float artBonus, bool withDirection, bool inAir)
+        {
+            bool withArt = withDirection || inAir;
+            return withArt ? baseDistance + Mathf.Max(0f, artBonus) : baseDistance;
         }
 
         private static Sprite _square;
