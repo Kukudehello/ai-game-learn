@@ -13,6 +13,7 @@ using Xiangxia.Greybox;
 // v0.13：接入敌人与战斗循环：生成敌人、攻击命中、击杀给经验、血量归零自动死亡重开。
 // v0.14：关卡分层村→族→渊→宗→天宫，清场后按 N 进下一层，敌人数量/经验随层变。
 // v0.15：心法插拔系统——玩家把库存心法插进功法槽/身法槽，三类规则与互斥效果生效。
+// v0.16：简化——身法不再插心法，位移改由载体固定加成提供；功法槽的互斥心法仍削弱身法。
 
 namespace Xiangxia.Greybox
 {
@@ -23,8 +24,7 @@ namespace Xiangxia.Greybox
         private PlayerController _player;
         private readonly List<EnemyController> _enemies = new List<EnemyController>();
         private MindLoadout _loadout;
-        private MindSlot _editSlot = MindSlot.Book; // 当前正在编辑哪个槽
-        private int _mindCursor;                    // 库存列表光标
+        private int _mindCursor;                    // 库存列表光标（心法只装功法槽）
         private readonly List<string> _carriedBooks = new List<string>();
         private readonly Dictionary<string, CultivationState> _cultivation = new Dictionary<string, CultivationState>();
         private int _bookIndex;
@@ -59,12 +59,11 @@ namespace Xiangxia.Greybox
             StartRun();
         }
 
-        // 默认装配：功法槽插大力，身法槽插疾风。玩家可自行改。
+        // 默认装配：功法槽插大力。身法不再插心法，位移由载体固定给。
         private void InitDefaultLoadout()
         {
             _loadout.Clear();
             _loadout.Equip("power", MindSlot.Book);
-            _loadout.Equip("swift", MindSlot.Art);
         }
 
         // 携带功法来自解锁池，最多 3 本（策划书 v0.4：同时最多带 3 本）
@@ -193,10 +192,11 @@ namespace Xiangxia.Greybox
             return def == null ? "未知" : $"{def.Name} ({def.Level}级)";
         }
 
-        // 身法位移加成来自玩家实际插在身法槽的心法（含互斥削弱），不再写死在身法数据里。
+        // 身法位移 = 载体固定加成 × 功法槽互斥削弱（身法自身不再插心法）。
         private void ApplyArtBonus()
         {
-            _player.CurrentArtBonus = _loadout.ArtDistanceBonus();
+            var art = GameDatabase.MovementArts[_artId];
+            _player.CurrentArtBonus = _loadout.ArtDistanceBonus(art.FixedDistanceBonus);
         }
 
         private static List<string> MindOrder()
@@ -221,17 +221,16 @@ namespace Xiangxia.Greybox
             if (ids.Count == 0) return;
             string id = ids[_mindCursor % ids.Count];
             var m = GameDatabase.Minds[id];
-            bool ok = _loadout.Equip(id, _editSlot);
+            bool ok = _loadout.Equip(id, MindSlot.Book);
             if (!ok)
             {
-                _lastResult = $"装不上 {m.Name}：槽位限制/份数不足/槽已满";
+                _lastResult = $"装不上 {m.Name}：只能装功法槽/份数不足/槽已满";
                 return;
             }
             ApplyArtBonus();
             RefreshCultivationFeedback();
             string hint = _loadout.ConflictHint();
-            _lastResult = $"已装 {m.Name} 到{(_editSlot == MindSlot.Book ? "功法" : "身法")}槽"
-                + (string.IsNullOrEmpty(hint) ? "" : " | " + hint);
+            _lastResult = $"已装 {m.Name} 到功法槽" + (string.IsNullOrEmpty(hint) ? "" : " | " + hint);
         }
 
         private void UnequipCursorMind()
@@ -239,7 +238,7 @@ namespace Xiangxia.Greybox
             var ids = MindOrder();
             if (ids.Count == 0) return;
             string id = ids[_mindCursor % ids.Count];
-            bool ok = _loadout.Unequip(id, _editSlot);
+            bool ok = _loadout.Unequip(id, MindSlot.Book);
             ApplyArtBonus();
             RefreshCultivationFeedback();
             _lastResult = ok ? $"已卸 {GameDatabase.Minds[id].Name}" : "该心法不在此槽";
@@ -259,13 +258,7 @@ namespace Xiangxia.Greybox
             if (Input.GetKeyDown(KeyCode.Tab)) SwitchBook();
             if (Input.GetKeyDown(KeyCode.N)) AdvanceLevel();
 
-            // 心法插拔：Z 切功法槽/身法槽，X 切库存光标，C 装，V 卸。
-            if (Input.GetKeyDown(KeyCode.Z))
-            {
-                _editSlot = _editSlot == MindSlot.Book ? MindSlot.Art : MindSlot.Book;
-                _mindCursor = 0;
-                _lastResult = $"编辑槽位：{(_editSlot == MindSlot.Book ? "功法" : "身法")}";
-            }
+            // 心法插拔（简化）：X 切库存光标，C 装进功法槽，V 卸。身法不再插心法。
             if (Input.GetKeyDown(KeyCode.X)) CycleMindCursor();
             if (Input.GetKeyDown(KeyCode.C)) EquipCursorMind();
             if (Input.GetKeyDown(KeyCode.V)) UnequipCursorMind();
@@ -399,9 +392,9 @@ namespace Xiangxia.Greybox
                 return;
             }
 
-            // 心法来自玩家实插的功法槽；互斥心法若插在身法槽，其削弱作为独立倍率传入。
+            // 心法来自功法槽；身法已不插心法，conflictPenalty 恒为 1（保留接口避免大改）。
             var minds = _loadout.BookMinds();
-            float conflictPenalty = _loadout.ConflictingPenaltyOnBook();
+            float conflictPenalty = 1f;
 
             // 倍率模式（v0.8 起为默认）：武器给基础，招式/心法/功法层数只给倍率
             var state = CurrentCultivation();
@@ -590,21 +583,20 @@ namespace Xiangxia.Greybox
             var move = GameDatabase.Moves[_moveId];
             var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
             string bookMinds = string.Join(", ", _loadout.BookMinds().ConvertAll(m => m.Name));
-            string artMinds = string.Join(", ", _loadout.ArtMinds().ConvertAll(m => m.Name));
             string cursorId = MindOrder()[_mindCursor % MindOrder().Count];
             var cursorMind = GameDatabase.Minds[cursorId];
             string conflict = _loadout.ConflictHint();
 
             _hudText.text =
-                "仙侠横板 roguelite 灰盒 v0.15（倍率模式）\n" +
+                "仙侠横板 roguelite 灰盒 v0.16（倍率模式）\n" +
                 "==============================\n" +
                 $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +
                 $"招式: {move.Name} ({move.Shape})\n" +
-                $"功法心法[{( _editSlot == MindSlot.Book ? "编辑中" : "    " )}]: {bookMinds} → 招式×{_loadout.BookMultiplier():F2}\n" +
-                $"身法心法[{( _editSlot == MindSlot.Art ? "编辑中" : "    " )}]: {artMinds} → 位移+{_player.CurrentArtBonus:F1}\n" +
+                $"功法心法: {bookMinds} → 招式×{_loadout.BookMultiplier():F2}\n" +
+                $"身法: 固定位移+{GameDatabase.MovementArts[_artId].FixedDistanceBonus:F1}（不插心法）→ 实际+{_player.CurrentArtBonus:F1}\n" +
                 (string.IsNullOrEmpty(conflict) ? "" : $"互斥: {conflict}\n") +
-                $"库存光标: {cursorMind.Name} 持{_loadout.Owned(cursorMind.Id)}/可用{_loadout.Available(cursorMind.Id)} | 功法槽{_loadout.Book.Count}/4 身法槽{_loadout.Art.Count}/2\n" +
+                $"库存光标: {cursorMind.Name} 持{_loadout.Owned(cursorMind.Id)}/可用{_loadout.Available(cursorMind.Id)} | 功法槽{_loadout.Book.Count}/4\n" +
                 _cultivationFeedback + "\n" +
                 $"本局: {_runStatus}\n" +
                 $"位置: ({_player.GridX},{_player.GridY}) 死亡: {_deaths} 碎块: {_lastBroken} 解锁池: {_meta.Unlocked.Count}\n\n" +
@@ -622,14 +614,13 @@ namespace Xiangxia.Greybox
                 "  F           调试：注入 500 经验\n" +
                 "  G           调试：设为 6 层\n" +
                 "  H           调试：解锁下一本功法\n" +
-                "  Z           切换编辑 功法槽/身法槽\n" +
                 "  X           切换库存心法光标\n" +
-                "  C / V       装入 / 卸下 心法\n" +
+                "  C / V       装入 / 卸下 心法（只装功法槽）\n" +
                 "  Backspace   手动死亡重开\n\n" +
                 "验证要点:\n" +
-                "  Z选槽+X选心法+C装：看两槽与倍率/位移变化\n" +
+                "  X选心法+C装/V卸：看功法倍率变化\n" +
                 "  重力装功法槽 → 招式×↑、身法位移×↓（互斥提示）\n" +
-                "  同一心法只有1份，装两边会被拒（重力有2份可试）\n" +
+                "  身法不插心法，位移固定+3；重力装功法槽后降到+1.5\n" +
                 "  ↑跳起+双击方向 空中也能打（身法）\n" +
                 "  空格打敌人：结果行显示命中/击杀/经验\n" +
                 "  清场后按 N 进下一层，敌人变强\n" +

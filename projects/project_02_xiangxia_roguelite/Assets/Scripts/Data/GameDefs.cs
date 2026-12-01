@@ -107,8 +107,9 @@ namespace Xiangxia.Greybox
         public string Id;
         public string Name;
         public List<string> MindIds = new List<string>();
-        public int SlotCount = 2;
-        public float BaseDistance = 3f; // 闪避基础位移格数
+        public int SlotCount = 2;        // 保留字段兼容旧存档，身法已不再插心法
+        public float BaseDistance = 3f;  // 闪避基础位移格数
+        public float FixedDistanceBonus = 3f; // 身法自带位移加成（原来靠插疾风，现在固定给）
 
         public MovementArtDef(string id, string name)
         {
@@ -196,7 +197,7 @@ namespace Xiangxia.Greybox
             Minds["condense"] = new MindDef("condense", "凝劲", MindType.Universal, 0f, -1, 0f, 1.10f);
             Minds["heavy"]    = new MindDef("heavy", "沉劲", MindType.Universal, 5f, 1, 0f, 1.35f);
             Minds["swift"]    = new MindDef("swift", "疾风", MindType.Universal, 0f, 0, 3f, 1.05f);
-            Minds["wall"]     = new MindDef("wall", "壁障", MindType.Exclusive, 0f, 0, 1f, 1.08f, MindSlot.Art);
+            Minds["wall"]     = new MindDef("wall", "壁障", MindType.Exclusive, 0f, 0, 1f, 1.08f, MindSlot.Book);
             // 重力：装功法槽加招式倍率×1.40，但同时削弱身法位移 50%（OppositePenalty）；反之亦然。
             Minds["gravity"]  = new MindDef("gravity", "重力", MindType.Conflicting, 4f, 0, -2f, 1.40f, MindSlot.Both, 0.5f);
 
@@ -237,9 +238,8 @@ namespace Xiangxia.Greybox
             Enemies["enemy_star"] = new EnemyDef("enemy_star", "星君", 160f, 20f, 2.0f, 1.3f, 0.8f,
                 220f, new Color(0.85f, 0.80f, 0.35f));
 
-            // 身法：只插心法。默认插疾风，验证位移加成。
+            // 身法：不再插心法，位移加成固定在载体上；功法槽的互斥心法仍可削弱它。
             var art = new MovementArtDef("art_cloud", "游云身法");
-            art.MindIds.Add("swift");
             MovementArts[art.Id] = art;
         }
     }
