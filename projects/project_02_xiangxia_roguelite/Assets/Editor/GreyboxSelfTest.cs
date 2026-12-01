@@ -47,7 +47,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.16 ===",
+                "=== 灰盒逻辑自测 v0.17 ===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -238,17 +238,35 @@ namespace Xiangxia.Greybox.Editor
                 $"大力 ×1.25，实际 {powerMult:F2}");
 
             lo.Clear();
-            Check("身法固定位移不被心法改变", Mathf.Approximately(lo.ArtDistanceBonus(3f), 3f),
-                $"身法固定 +3，实际 {lo.ArtDistanceBonus(3f):F1}");
+            Check("空槽身法位移=固定值", Mathf.Approximately(lo.ArtDistanceBonus(3f), 3f),
+                $"固定 +3，实际 {lo.ArtDistanceBonus(3f):F1}");
+
+            lo.Clear();
+            lo.Equip("power", MindSlot.Book);
+            Check("默认大力不改变身法", Mathf.Approximately(lo.ArtDistanceBonus(3f), 3f),
+                $"大力只加招式，身法仍 +{lo.ArtDistanceBonus(3f):F1}");
+
+            lo.Clear();
+            lo.Equip("swift", MindSlot.Book);
+            Check("疾风装功法槽正影响身法", Mathf.Approximately(lo.ArtDistanceBonus(3f), 6f),
+                $"固定 +3 + 疾风 +3 = {lo.ArtDistanceBonus(3f):F1}");
+            string positiveHint = lo.ArtInfluenceHint();
+            Check("正影响有HUD提示", positiveHint.IndexOf("疾风") >= 0 && positiveHint.IndexOf("+3") >= 0,
+                positiveHint);
 
             lo.Clear();
             lo.Equip("gravity", MindSlot.Book);
             Check("互斥装功法槽加招式", lo.BookMultiplier() > 1f,
                 $"重力 ×{lo.BookMultiplier():F2}");
-            Check("互斥装功法槽削弱身法", Mathf.Approximately(lo.ArtDistanceBonus(3f), 1.5f),
-                $"固定 +3 被重力削到 {lo.ArtDistanceBonus(3f):F1}");
+            Check("互斥装功法槽负影响身法", Mathf.Approximately(lo.ArtDistanceBonus(3f), 0.5f),
+                $"固定 +3 - 2 = 1，再 ×0.50 = {lo.ArtDistanceBonus(3f):F1}");
+            Check("负影响不会让位移倒退", Mathf.Approximately(lo.ArtDistanceBonus(0f), 0f),
+                $"固定 0 - 2 钳到 0，实际 {lo.ArtDistanceBonus(0f):F1}");
             string hint = lo.ConflictHint();
             Check("互斥有清晰提示", hint.IndexOf("重力") >= 0 && hint.IndexOf("身法") >= 0, hint);
+            string negativeHint = lo.ArtInfluenceHint();
+            Check("负影响有HUD提示", negativeHint.IndexOf("重力") >= 0 && negativeHint.IndexOf("×0.50") >= 0,
+                negativeHint);
 
             lo.Clear();
             // 用 6 个不同心法各一份去塞，测的是槽位上限（4）而不是库存上限。

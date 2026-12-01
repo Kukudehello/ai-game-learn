@@ -14,6 +14,7 @@ using Xiangxia.Greybox;
 // v0.14：关卡分层村→族→渊→宗→天宫，清场后按 N 进下一层，敌人数量/经验随层变。
 // v0.15：心法插拔系统——玩家把库存心法插进功法槽/身法槽，三类规则与互斥效果生效。
 // v0.16：简化——身法不再插心法，位移改由载体固定加成提供；功法槽的互斥心法仍削弱身法。
+// v0.17：功法槽心法对身法的跨系统影响改为双向——疾风正加成、重力负加成（含互斥乘算）。
 
 namespace Xiangxia.Greybox
 {
@@ -192,7 +193,7 @@ namespace Xiangxia.Greybox
             return def == null ? "未知" : $"{def.Name} ({def.Level}级)";
         }
 
-        // 身法位移 = 载体固定加成 × 功法槽互斥削弱（身法自身不再插心法）。
+        // 身法位移 = (载体固定加成 + 功法槽心法正/负影响) × 互斥削弱（身法自身不插心法）。
         private void ApplyArtBonus()
         {
             var art = GameDatabase.MovementArts[_artId];
@@ -229,8 +230,8 @@ namespace Xiangxia.Greybox
             }
             ApplyArtBonus();
             RefreshCultivationFeedback();
-            string hint = _loadout.ConflictHint();
-            _lastResult = $"已装 {m.Name} 到功法槽" + (string.IsNullOrEmpty(hint) ? "" : " | " + hint);
+            string hint = _loadout.ArtInfluenceHint();
+            _lastResult = $"已装 {m.Name} 到功法槽" + (string.IsNullOrEmpty(hint) ? "" : " | 身法: " + hint);
         }
 
         private void UnequipCursorMind()
@@ -585,17 +586,20 @@ namespace Xiangxia.Greybox
             string bookMinds = string.Join(", ", _loadout.BookMinds().ConvertAll(m => m.Name));
             string cursorId = MindOrder()[_mindCursor % MindOrder().Count];
             var cursorMind = GameDatabase.Minds[cursorId];
-            string conflict = _loadout.ConflictHint();
+            string influence = _loadout.ArtInfluenceHint();
+            float fixedArt = GameDatabase.MovementArts[_artId].FixedDistanceBonus;
+            float artAdd = _loadout.ArtDistanceAdditive();
+            string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             _hudText.text =
-                "仙侠横板 roguelite 灰盒 v0.16（倍率模式）\n" +
+                "仙侠横板 roguelite 灰盒 v0.17（倍率模式）\n" +
                 "==============================\n" +
                 $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +
                 $"招式: {move.Name} ({move.Shape})\n" +
                 $"功法心法: {bookMinds} → 招式×{_loadout.BookMultiplier():F2}\n" +
-                $"身法: 固定位移+{GameDatabase.MovementArts[_artId].FixedDistanceBonus:F1}（不插心法）→ 实际+{_player.CurrentArtBonus:F1}\n" +
-                (string.IsNullOrEmpty(conflict) ? "" : $"互斥: {conflict}\n") +
+                $"身法: 固定+{fixedArt:F1} 功法心法影响{artAddText} → 实际+{_player.CurrentArtBonus:F1}（自身不插心法）\n" +
+                (string.IsNullOrEmpty(influence) ? "" : $"心法影响身法: {influence}\n") +
                 $"库存光标: {cursorMind.Name} 持{_loadout.Owned(cursorMind.Id)}/可用{_loadout.Available(cursorMind.Id)} | 功法槽{_loadout.Book.Count}/4\n" +
                 _cultivationFeedback + "\n" +
                 $"本局: {_runStatus}\n" +
@@ -618,9 +622,10 @@ namespace Xiangxia.Greybox
                 "  C / V       装入 / 卸下 心法（只装功法槽）\n" +
                 "  Backspace   手动死亡重开\n\n" +
                 "验证要点:\n" +
-                "  X选心法+C装/V卸：看功法倍率变化\n" +
-                "  重力装功法槽 → 招式×↑、身法位移×↓（互斥提示）\n" +
-                "  身法不插心法，位移固定+3；重力装功法槽后降到+1.5\n" +
+                "  X选心法+C装/V卸：看功法倍率与身法位移变化\n" +
+                "  疾风装功法槽 → 身法+3（正影响），实际位移7格\n" +
+                "  重力装功法槽 → 招式×↑、身法-2再×0.50（负影响）\n" +
+                "  身法自身不插心法；默认装大力仍为4格\n" +
                 "  ↑跳起+双击方向 空中也能打（身法）\n" +
                 "  空格打敌人：结果行显示命中/击杀/经验\n" +
                 "  清场后按 N 进下一层，敌人变强\n" +

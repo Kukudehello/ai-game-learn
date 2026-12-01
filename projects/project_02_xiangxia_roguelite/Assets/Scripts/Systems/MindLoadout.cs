@@ -2,7 +2,8 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // 心法插拔（简化版）：心法只插功法槽，身法载体不再承担心法。
-// 保留的跨系统影响：功法槽的互斥心法（重力）仍会削弱身法位移，形成取舍。
+// 跨系统影响：功法槽心法的 MoveDistanceBonus 可正可负地改变身法位移；
+//   互斥心法（重力）额外按 OppositePenalty 乘算削弱，形成取舍。
 // 纯逻辑，不依赖 GameObject，供自测覆盖。
 
 namespace Xiangxia.Greybox
@@ -105,10 +106,45 @@ namespace Xiangxia.Greybox
             return found ? Mathf.Max(0f, 1f - penalty) : 1f;
         }
 
-        // 身法位移 = 载体固定加成 × 功法槽互斥削弱。
+        // 功法槽心法对身法位移的净格数影响（正+负相加），供 HUD 与计算共用。
+        public float ArtDistanceAdditive()
+        {
+            float additive = 0f;
+            foreach (var id in _book)
+                if (GameDatabase.Minds.TryGetValue(id, out var m))
+                    additive += m.MoveDistanceBonus;
+            return additive;
+        }
+
+        // 身法位移 = (载体固定加成 + 功法槽心法位移影响) × 互斥削弱。
+        // 加法部分可正（疾风）可负（重力）；钳到 0 后再乘，避免负加成导致倒退。
         public float ArtDistanceBonus(float fixedBonus)
         {
-            return fixedBonus * ArtPenaltyMultiplier();
+            float beforePenalty = Mathf.Max(0f, fixedBonus + ArtDistanceAdditive());
+            return beforePenalty * ArtPenaltyMultiplier();
+        }
+
+        // HUD 提示：功法槽心法对身法的正/负影响，含互斥乘算。
+        public string ArtInfluenceHint()
+        {
+            var hints = new List<string>();
+            foreach (var id in _book)
+            {
+                if (!GameDatabase.Minds.TryGetValue(id, out var m)) continue;
+                string part = null;
+                if (Mathf.Abs(m.MoveDistanceBonus) > 0.001f)
+                {
+                    string sign = m.MoveDistanceBonus > 0f ? "+" : "";
+                    part = $"{m.Name}→身法{sign}{m.MoveDistanceBonus:F1}";
+                }
+                if (m.Type == MindType.Conflicting && m.OppositePenalty > 0f)
+                {
+                    string mul = $"×{1f - m.OppositePenalty:F2}";
+                    part = part == null ? $"{m.Name}→身法{mul}" : part + " " + mul;
+                }
+                if (part != null) hints.Add(part);
+            }
+            return hints.Count == 0 ? "" : string.Join("; ", hints);
         }
 
         // HUD 提示：功法槽的互斥心法削弱了身法。
