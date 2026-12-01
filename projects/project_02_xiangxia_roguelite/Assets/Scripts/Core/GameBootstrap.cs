@@ -36,6 +36,7 @@ namespace Xiangxia.Greybox
         private int _lastBroken;
         private string _lastResult = "";
         private string _cultivationFeedback = ""; // 功法成长独立一行，不被攻击结果覆盖
+        private string _runStatus = "";            // 清场/通关独立一行，不被攻击结果覆盖
         private int _seenDodgeEventId;
         private int _levelIndex = 0;           // 当前关卡索引，村=0
         private int _mapLevel = 1;             // 当前关卡等级（经验系数用）
@@ -134,6 +135,7 @@ namespace Xiangxia.Greybox
             if (resetCultivation) ResetCultivation();
             _kills = 0;
             _cleared = false;
+            _runStatus = "本层进行中：击败全部敌人后可按 N 进下一层";
             if (_levelIndex >= LevelSystem.Count) _levelIndex = 0;
             _mapLevel = LevelSystem.Get(_levelIndex).Level;
 
@@ -280,9 +282,16 @@ namespace Xiangxia.Greybox
             {
                 _cleared = true;
                 var next = LevelSystem.Next(_levelIndex);
-                _lastResult = next == null
-                    ? $"通关天宫！本局击杀 {_kills}。按 Backspace 死亡重开新局。"
-                    : $"清场！按 N 进入下一层：{next.Name} ({next.Level}级)。";
+                if (next == null)
+                {
+                    _runStatus = $"★ 通关天宫！本局击杀 {_kills}。按 Backspace 死亡可重开新局。";
+                    _lastResult = _runStatus;
+                }
+                else
+                {
+                    _runStatus = $"本层已清场！按 N 进入下一层：{next.Name} ({next.Level}级)。";
+                    _lastResult = _runStatus;
+                }
             }
 
             // 玩家血量归零自动死亡重开；Backspace 仍可手动触发，方便验证保留流程
@@ -597,6 +606,7 @@ namespace Xiangxia.Greybox
                 (string.IsNullOrEmpty(conflict) ? "" : $"互斥: {conflict}\n") +
                 $"库存光标: {cursorMind.Name} 持{_loadout.Owned(cursorMind.Id)}/可用{_loadout.Available(cursorMind.Id)} | 功法槽{_loadout.Book.Count}/4 身法槽{_loadout.Art.Count}/2\n" +
                 _cultivationFeedback + "\n" +
+                $"本局: {_runStatus}\n" +
                 $"位置: ({_player.GridX},{_player.GridY}) 死亡: {_deaths} 碎块: {_lastBroken} 解锁池: {_meta.Unlocked.Count}\n\n" +
                 "操作:\n" +
                 "  ← → / A D   移动\n" +
