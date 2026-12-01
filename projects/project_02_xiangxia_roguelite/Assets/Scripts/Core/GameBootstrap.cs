@@ -3,12 +3,13 @@ using UnityEngine;
 using UnityEngine.UI;
 using Xiangxia.Greybox;
 
-// 灰盒入口 v0.10：程序化场景与 HUD，不依赖外部素材。
+// 灰盒入口 v0.12：程序化场景与 HUD，不依赖外部素材。
 // v0.7：修复闪避/身法位移区分。
 // v0.8：倍率模式切成默认；功法层数接进玩法循环（经验/升级/强化/死亡保留）。
 // v0.9：功法成长独立一行；功法池扩到 5 本，保留/解锁可见。
 // v0.10：切功法自动切对应武器；删掉重复的旧「功法层数」HUD 行。
 // v0.11：补上策划书已确认的「跳跃+闪避」空中身法，并在 HUD 区分三种闪避触发。
+// v0.12：普通闪避改为双击左/右方向键；Shift 只保留方向键身法与空中身法。
 
 namespace Xiangxia.Greybox
 {
@@ -179,7 +180,7 @@ namespace Xiangxia.Greybox
                         _lastResult = $"身法触发（方向键+Shift）：{detail}";
                         break;
                     default:
-                        _lastResult = $"普通闪避（Shift）：位移 {_player.LastDodgeDistance:F1} 格；方向键+Shift 或 跳跃中+Shift 可触发身法";
+                        _lastResult = $"普通闪避（双击←/→）：位移 {_player.LastDodgeDistance:F1} 格；方向键+Shift 或 跳跃中+Shift 可触发身法";
                         break;
                 }
             }
@@ -395,7 +396,7 @@ namespace Xiangxia.Greybox
             string artMindNames = string.Join(", ", art.MindIds.ConvertAll(id => GameDatabase.Minds[id].Name));
 
             _hudText.text =
-                "仙侠横板 roguelite 灰盒 v0.11（倍率模式）\n" +
+                "仙侠横板 roguelite 灰盒 v0.12（倍率模式）\n" +
                 "==============================\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +
                 $"招式: {move.Name} ({move.Shape}) 心法: {mindNames}\n" +
@@ -405,7 +406,7 @@ namespace Xiangxia.Greybox
                 "操作:\n" +
                 "  ← → / A D   移动\n" +
                 "  ↑           跳跃\n" +
-                $"  Shift       闪避 {_player.DodgeDistance:F0} 格\n" +
+                $"  双击←/→     闪避 {_player.DodgeDistance:F0} 格\n" +
                 $"  方向键+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, true, false):F0} 格\n" +
                 $"  跳跃中+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, false, true):F0} 格\n" +
                 "  1 / 2 / 3   切剑 / 棍 / 棒\n" +
@@ -417,6 +418,7 @@ namespace Xiangxia.Greybox
                 "  H           调试：解锁下一本功法\n" +
                 "  Backspace   死亡重开\n\n" +
                 "验证要点:\n" +
+                "  双击←/→ 看普通闪避结果行\n" +
                 "  空格后看「功法成长」行的经验/层数\n" +
                 "  跳跃中按 Shift 看空中身法结果行\n" +
                 "  G 设 6 层 + H 解锁新功法再死亡\n" +

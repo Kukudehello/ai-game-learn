@@ -28,6 +28,7 @@ namespace Xiangxia.Greybox.Editor
             TestMindTypes();
             TestMovementArt();
             TestDodgeDistance();
+            TestDoubleTapInput();
             TestDensityValues();
             TestMultiplierMode();
             TestCategoryMatching();
@@ -43,7 +44,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.11 ===",
+                "=== 灰盒逻辑自测 v0.12 ===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -149,6 +150,24 @@ namespace Xiangxia.Greybox.Editor
             float negativeAir = PlayerController.ComputeDodgeDistance(baseDist, -2f, false, true);
             Check("空中负加成不倒退位移", Mathf.Approximately(negativeAir, 1f),
                 $"重力类负加成时仍为 {negativeAir:F1} 格");
+        }
+
+        private static void TestDoubleTapInput()
+        {
+            float window = PlayerController.DoubleTapWindow;
+            Check("首次按键不算双击", !PlayerController.IsDoubleTap(1.00f, -999f, window),
+                "无上次按键时间时不触发");
+            Check("窗口内第二次算双击", PlayerController.IsDoubleTap(1.20f, 1.00f, window),
+                $"0.2s < 窗口 {window:F2}s");
+            Check("超出窗口不算双击", !PlayerController.IsDoubleTap(1.40f, 1.00f, window),
+                $"0.4s > 窗口 {window:F2}s");
+
+            Check("地面单按 Shift 不再闪避", !PlayerController.ShiftTriggersDodge(false, false),
+                "普通闪避改为双击左/右方向键");
+            Check("方向键+Shift 仍是身法", PlayerController.ShiftTriggersDodge(false, true),
+                "地面带方向键触发身法");
+            Check("跳跃中 Shift 仍是身法", PlayerController.ShiftTriggersDodge(true, false),
+                "空中无方向键也触发身法");
         }
 
         private static void TestDensityValues()

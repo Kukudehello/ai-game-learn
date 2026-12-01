@@ -1,7 +1,7 @@
 using UnityEngine;
 
 // 玩家基础动作：左右移动、跳跃、闪避。
-// 身法由"方向键+闪避"或"跳跃+闪避"触发，位移距离由身法的心法加成决定。
+// v0.12：普通闪避改为双击左/右方向键；身法仍是方向键+Shift 或跳跃中+Shift。
 // 灰盒用程序化方块，不依赖外部素材。
 
 namespace Xiangxia.Greybox
@@ -15,7 +15,10 @@ namespace Xiangxia.Greybox
         public float Gravity = 20f;
         public float DodgeDistance = 1f;       // 普通闪避固定 1 格
         public float DodgeCooldown = 0.6f;
+        public const float DoubleTapWindow = 0.25f;
 
+        private float _lastLeftTapTime = -999f;
+        private float _lastRightTapTime = -999f;
         private float _vy;
         private bool _grounded = true;
         private float _dodgeTimer;
@@ -58,26 +61,19 @@ namespace Xiangxia.Greybox
                 _grounded = false;
             }
 
-            // 闪避：地面无方向 = 普通闪避固定 1 格；
-            // 方向键+Shift 或 跳跃中+Shift = 身法，叠加身法心法加成。
-            // 关键区分：只有身法触发条件成立时 CurrentArtBonus 才生效。
+            // 普通闪避：双击左/右方向键，朝对应方向移动 1 格。A/D 只移动，不触发闪避。
+            if (Input.GetKeyDown(KeyCode.LeftArrow)) RegisterDirectionTap(-1f);
+            if (Input.GetKeyDown(KeyCode.RightArrow)) RegisterDirectionTap(1f);
+
+            // 身法：方向键+Shift 或 跳跃中+Shift。地面单按 Shift 不再闪避。
             if (Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift))
             {
-                if (_dodgeTimer <= 0f)
+                bool withDirection = Mathf.Abs(horizontal) > 0.01f;
+                bool inAir = !_grounded;
+                if (ShiftTriggersDodge(inAir, withDirection))
                 {
-                    bool withDirection = Mathf.Abs(horizontal) > 0.01f;
-                    bool inAir = !_grounded;
                     float dir = withDirection ? horizontal : 1f;
-                    float dist = ComputeDodgeDistance(DodgeDistance, CurrentArtBonus, withDirection, inAir);
-                    transform.position += new Vector3(dir * dist, 0f, 0f);
-                    _dodgeTimer = DodgeCooldown;
-
-                    LastDodgeDistance = dist;
-                    LastDodgeWasArt = withDirection || inAir;
-                    LastDodgeTrigger = inAir ? DodgeTrigger.Air
-                        : withDirection ? DodgeTrigger.Direction
-                        : DodgeTrigger.Normal;
-                    DodgeEventId++;
+                    TryDodge(dir, inAir ? DodgeTrigger.Air : DodgeTrigger.Direction);
                 }
             }
 
@@ -104,6 +100,50 @@ namespace Xiangxia.Greybox
 
         // 由 GameBootstrap 设置：当前身法提供的额外位移
         public float CurrentArtBonus { get; set; }
+
+        // 双击检测：第一次记录时间，窗口内第二次触发闪避。
+        private void RegisterDirectionTap(float dir)
+        {
+            float now = Time.time;
+            float last = dir < 0f ? _lastLeftTapTime : _lastRightTapTime;
+            if (IsDoubleTap(now, last, DoubleTapWindow))
+            {
+                TryDodge(dir, DodgeTrigger.Normal);
+            }
+            else if (dir < 0f) _lastLeftTapTime = now;
+            else _lastRightTapTime = now;
+        }
+
+        // 统一执行位移：普通闪避 1 格；方向身法/空中身法叠加心法加成。
+        private void TryDodge(float dir, DodgeTrigger trigger)
+        {
+            // 任何闪避都清掉双击历史，避免身法后紧接着误触普通闪避。
+            _lastLeftTapTime = -999f;
+            _lastRightTapTime = -999f;
+            if (_dodgeTimer > 0f) return;
+
+            float dist = ComputeDodgeDistance(DodgeDistance, CurrentArtBonus,
+                trigger == DodgeTrigger.Direction, trigger == DodgeTrigger.Air);
+            transform.position += new Vector3(dir * dist, 0f, 0f);
+            _dodgeTimer = DodgeCooldown;
+
+            LastDodgeDistance = dist;
+            LastDodgeWasArt = trigger != DodgeTrigger.Normal;
+            LastDodgeTrigger = trigger;
+            DodgeEventId++;
+        }
+
+        // 纯函数：Shift 现在只触发身法，地面无方向时不再触发普通闪避。
+        public static bool ShiftTriggersDodge(bool inAir, bool withDirection)
+        {
+            return inAir || withDirection;
+        }
+
+        // 纯函数：双击时间窗判定，供自测覆盖。
+        public static bool IsDoubleTap(float now, float lastTapTime, float window)
+        {
+            return lastTapTime >= 0f && now - lastTapTime <= window;
+        }
 
         // 纯函数：普通闪避只给基础距离；方向键身法或空中身法才叠加心法加成。供自测覆盖。
         public static float ComputeDodgeDistance(float baseDistance, float artBonus, bool withDirection)
