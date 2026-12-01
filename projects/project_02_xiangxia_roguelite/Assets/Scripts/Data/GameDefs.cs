@@ -5,6 +5,7 @@ using UnityEngine;
 // 灰盒数据定义：全部用代码写死，不用外部配置表和素材。
 // v0.6：加破坏形状、心法分类、8 心法、身法载体。
 // v0.10：加功法→对应武器的优先匹配，供切换功法时自动换武器。
+// v0.13：加敌人定义，供完整灰盒战斗循环使用。
 
 namespace Xiangxia.Greybox
 {
@@ -118,9 +119,38 @@ namespace Xiangxia.Greybox
         }
     }
 
+    // 敌人：灰盒用色块，数据尽量薄；层级越高血厚伤高，经验给得也多。
+    // 不做复杂 AI，只做朝玩家靠近 + 到范围后按冷却攻击，够验证战斗循环。
+    [Serializable]
+    public class EnemyDef
+    {
+        public string Id;
+        public string Name;
+        public float MaxHp;
+        public float AttackDamage;
+        public float MoveSpeed;
+        public float AttackRange;
+        public float AttackCooldown;
+        public float ExpReward;
+        public float ColorR;
+        public float ColorG;
+        public float ColorB;
+
+        public EnemyDef(string id, string name, float hp, float attack, float speed,
+            float range, float cooldown, float exp, Color color)
+        {
+            Id = id; Name = name; MaxHp = hp; AttackDamage = attack; MoveSpeed = speed;
+            AttackRange = range; AttackCooldown = cooldown; ExpReward = exp;
+            ColorR = color.r; ColorG = color.g; ColorB = color.b;
+        }
+
+        public Color GetColor() => new Color(ColorR, ColorG, ColorB, 1f);
+    }
+
     public static class GameDatabase
     {
         public static readonly Dictionary<string, WeaponDef> Weapons = new Dictionary<string, WeaponDef>();
+        public static readonly Dictionary<string, EnemyDef> Enemies = new Dictionary<string, EnemyDef>();
         public static readonly Dictionary<string, MoveDef> Moves = new Dictionary<string, MoveDef>();
         public static readonly Dictionary<string, MindDef> Minds = new Dictionary<string, MindDef>();
         public static readonly Dictionary<string, ArtBookDef> ArtBooks = new Dictionary<string, ArtBookDef>();
@@ -190,6 +220,16 @@ namespace Xiangxia.Greybox
             highStaff.MoveIds.AddRange(new[] { "sweep", "jab", "whirl", "basic" });
             highStaff.MindIds.AddRange(new[] { "heavy", "gravity" });
             ArtBooks[highStaff.Id] = highStaff;
+
+            // 敌人候选池：村1 用土偶，族3 用妖狼，渊/宗6 用阴兵，天宫9 用星君。
+            Enemies["enemy_clay"] = new EnemyDef("enemy_clay", "土偶", 20f, 4f, 1.2f, 1.0f, 1.4f,
+                30f, new Color(0.65f, 0.55f, 0.40f));
+            Enemies["enemy_wolf"] = new EnemyDef("enemy_wolf", "妖狼", 45f, 8f, 2.2f, 1.1f, 1.1f,
+                70f, new Color(0.75f, 0.35f, 0.30f));
+            Enemies["enemy_soldier"] = new EnemyDef("enemy_soldier", "阴兵", 90f, 13f, 1.8f, 1.2f, 0.9f,
+                130f, new Color(0.55f, 0.45f, 0.80f));
+            Enemies["enemy_star"] = new EnemyDef("enemy_star", "星君", 160f, 20f, 2.0f, 1.3f, 0.8f,
+                220f, new Color(0.85f, 0.80f, 0.35f));
 
             // 身法：只插心法。默认插疾风，验证位移加成。
             var art = new MovementArtDef("art_cloud", "游云身法");

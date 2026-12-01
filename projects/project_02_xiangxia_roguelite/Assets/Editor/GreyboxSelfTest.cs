@@ -29,6 +29,8 @@ namespace Xiangxia.Greybox.Editor
             TestMovementArt();
             TestDodgeDistance();
             TestDoubleTapInput();
+            TestCombatCore();
+            TestLevelProgression();
             TestDensityValues();
             TestMultiplierMode();
             TestCategoryMatching();
@@ -44,7 +46,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.12 ===",
+                "=== 灰盒逻辑自测 v0.14 ===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -168,6 +170,76 @@ namespace Xiangxia.Greybox.Editor
                 "地面带方向键触发身法");
             Check("跳跃中 Shift 仍是身法", PlayerController.ShiftTriggersDodge(true, false),
                 "空中无方向键也触发身法");
+        }
+
+        private static void TestCombatCore()
+        {
+            Check("敌人池=4", GameDatabase.Enemies.Count == 4, $"实际 {GameDatabase.Enemies.Count}");
+            Check("村1出低阶敌", CombatSystem.PickEnemyId(1) == "enemy_clay", "村1 → 土偶");
+            Check("族3出中阶敌", CombatSystem.PickEnemyId(3) == "enemy_wolf", "族3 → 妖狼");
+            Check("渊宗6出高阶敌", CombatSystem.PickEnemyId(6) == "enemy_soldier", "渊/宗6 → 阴兵");
+            Check("天宫9出顶级敌", CombatSystem.PickEnemyId(9) == "enemy_star", "天宫9 → 星君");
+
+            Check("同排横向命中", CombatSystem.InAttackRange(2f, 0f, 4f, 0f, DamageShape.Horizontal, 3f, 1),
+                "攻击点 (2,0) 打 (4,0)，朝右");
+            Check("背向不命中", !CombatSystem.InAttackRange(2f, 0f, 0f, 0f, DamageShape.Horizontal, 3f, 1),
+                "朝右时左侧敌人不算命中");
+            Check("跨行不命中", !CombatSystem.InAttackRange(2f, 0f, 3f, 2f, DamageShape.Horizontal, 3f, 1),
+                "y 差 2 格超过行容差");
+            Check("超距不命中", !CombatSystem.InAttackRange(2f, 0f, 9f, 0f, DamageShape.Horizontal, 3f, 1),
+                "距离 7 > reach 3");
+            Check("刺击打得到贴脸敌", CombatSystem.InAttackRange(2f, 0f, 3f, 0f, DamageShape.Point, 3f, 1),
+                "敌人在玩家右侧 1 格，刺击容差 1.5 格可命中");
+            Check("刺击只打近点", CombatSystem.InAttackRange(2f, 0f, 2.5f, 0f, DamageShape.Point, 3f, 1)
+                && !CombatSystem.InAttackRange(2f, 0f, 4f, 0f, DamageShape.Point, 3f, 1),
+                "点状容差 1.5 格，远处不命中");
+
+            var clay = GameDatabase.Enemies["enemy_clay"];
+            var wolf = GameDatabase.Enemies["enemy_wolf"];
+            // 用血厚的妖狼验证扣血不死；土偶血 20 < 刺击 25.2 会一击必杀，那条单独测。
+            float hurt = CombatSystem.ApplyDamage(wolf.MaxHp, 25.2f);
+            Check("伤害扣血", Mathf.Approximately(hurt, wolf.MaxHp - 25.2f) && !CombatSystem.IsDefeated(hurt),
+                $"{wolf.MaxHp:F0} → {hurt:F1}");
+            Check("低血敌一击必杀", CombatSystem.IsDefeated(CombatSystem.ApplyDamage(clay.MaxHp, 25.2f)),
+                $"土偶血 {clay.MaxHp:F0} < 刺击 25.2，血量 ≤ 0");
+
+            float expVillage = CombatSystem.KillExp(clay, 1);
+            float expPalace = CombatSystem.KillExp(clay, 9);
+            Check("高层击杀经验更多", expPalace > expVillage,
+                $"村1 {expVillage:F0} vs 天宫9 {expPalace:F0}");
+            Check("高阶敌人经验更多", CombatSystem.KillExp(GameDatabase.Enemies["enemy_star"], 1) > expVillage,
+                "星君 > 土偶");
+
+            float hp = CombatSystem.PlayerTakeDamage(100f, 18f, false);
+            Check("玩家受击扣血", Mathf.Approximately(hp, 82f), $"100 → {hp:F0}");
+            Check("无敌期不掉血", Mathf.Approximately(CombatSystem.PlayerTakeDamage(hp, 18f, true), hp),
+                $"无敌时仍为 {hp:F0}");
+            Check("玩家血量归零判死亡", CombatSystem.PlayerDefeated(0f) && !CombatSystem.PlayerDefeated(1f),
+                "0 判死，1 未死");
+        }
+
+        private static void TestLevelProgression()
+        {
+            Check("关卡共5层", LevelSystem.Count == 5, $"实际 {LevelSystem.Count}");
+            Check("起始村1级", LevelSystem.Get(0).Name == "村" && LevelSystem.Get(0).Level == 1,
+                $"{LevelSystem.Get(0).Name} {LevelSystem.Get(0).Level}级");
+            Check("族3级", LevelSystem.Get(1).Level == 3, "族 = 3级");
+            Check("渊宗同为6级", LevelSystem.Get(2).Level == 6 && LevelSystem.Get(3).Level == 6,
+                "渊6 / 宗6");
+            Check("天宫9级", LevelSystem.Get(4).Level == 9, "天宫 = 9级");
+            Check("顺序村→族→渊→宗→天宫",
+                LevelSystem.Get(0).Id == "village" && LevelSystem.Get(1).Id == "clan" &&
+                LevelSystem.Get(2).Id == "abyss" && LevelSystem.Get(3).Id == "sect" &&
+                LevelSystem.Get(4).Id == "palace", "线性推进顺序");
+            Check("推进到下一层", LevelSystem.Next(0).Id == "clan", "村 → 族");
+            Check("顶层无下一层", LevelSystem.Next(4) == null, "天宫之后返回 null");
+            Check("敌人数量随层递增", LevelSystem.EnemyCountFor(0) < LevelSystem.EnemyCountFor(2)
+                && LevelSystem.EnemyCountFor(2) < LevelSystem.EnemyCountFor(4),
+                $"村{LevelSystem.EnemyCountFor(0)} < 渊{LevelSystem.EnemyCountFor(2)} < 天宫{LevelSystem.EnemyCountFor(4)}");
+            Check("高层经验系数更高",
+                CultivationSystem.MapExpCoefficient(LevelSystem.Get(4).Level) >
+                CultivationSystem.MapExpCoefficient(LevelSystem.Get(0).Level),
+                $"村×{CultivationSystem.MapExpCoefficient(1):F1} < 天宫×{CultivationSystem.MapExpCoefficient(9):F1}");
         }
 
         private static void TestDensityValues()

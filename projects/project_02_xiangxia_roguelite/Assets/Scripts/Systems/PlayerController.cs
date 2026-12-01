@@ -17,6 +17,11 @@ namespace Xiangxia.Greybox
         public float DodgeCooldown = 0.6f;
         public const float DoubleTapWindow = 0.25f;
 
+        // 战斗：血量、受击无敌帧（灰盒用固定 0.8s，够看清反馈又不至于无敌太久）
+        public float Hp { get; private set; } = CombatSystem.PlayerMaxHp;
+        public float InvulnerableTime = 0.8f;
+        private float _invulnTimer;
+
         private float _lastLeftTapTime = -999f;
         private float _lastRightTapTime = -999f;
         private float _vy;
@@ -49,6 +54,7 @@ namespace Xiangxia.Greybox
         {
             float dt = Time.deltaTime;
             if (_dodgeTimer > 0f) _dodgeTimer -= dt;
+            if (_invulnTimer > 0f) _invulnTimer -= dt;
 
             float horizontal = 0f;
             if (Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A)) horizontal = -1f;
@@ -93,9 +99,35 @@ namespace Xiangxia.Greybox
                 }
             }
 
-            // 闪避期间变色，方便观察
+            // 颜色反馈：受击无敌期闪红 > 闪避绿 > 常态
             if (_sr != null)
-                _sr.color = IsDodging ? new Color(0.4f, 1f, 0.6f) : _baseColor;
+            {
+                if (_invulnTimer > 0f && Mathf.FloorToInt(_invulnTimer * 12f) % 2 == 0)
+                    _sr.color = new Color(1f, 0.35f, 0.35f);
+                else
+                    _sr.color = IsDodging ? new Color(0.4f, 1f, 0.6f) : _baseColor;
+            }
+        }
+
+        // 受击：无敌期内不掉血；返回实际是否掉血，供 HUD 显示。
+        public bool TakeDamage(float damage)
+        {
+            if (CombatSystem.PlayerDefeated(Hp)) return false;
+            bool invuln = _invulnTimer > 0f;
+            float next = CombatSystem.PlayerTakeDamage(Hp, damage, invuln);
+            if (Mathf.Approximately(next, Hp)) return false;
+            Hp = next;
+            _invulnTimer = InvulnerableTime;
+            return true;
+        }
+
+        public void ResetForNewRun()
+        {
+            Hp = CombatSystem.PlayerMaxHp;
+            _invulnTimer = 0f;
+            _dodgeTimer = 0f;
+            _lastLeftTapTime = -999f;
+            _lastRightTapTime = -999f;
         }
 
         // 由 GameBootstrap 设置：当前身法提供的额外位移

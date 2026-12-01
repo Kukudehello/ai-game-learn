@@ -10,6 +10,8 @@ using Xiangxia.Greybox;
 // v0.10：切功法自动切对应武器；删掉重复的旧「功法层数」HUD 行。
 // v0.11：补上策划书已确认的「跳跃+闪避」空中身法，并在 HUD 区分三种闪避触发。
 // v0.12：普通闪避改为双击左/右方向键；Shift 只保留方向键身法与空中身法。
+// v0.13：接入敌人与战斗循环：生成敌人、攻击命中、击杀给经验、血量归零自动死亡重开。
+// v0.14：关卡分层村→族→渊→宗→天宫，清场后按 N 进下一层，敌人数量/经验随层变。
 
 namespace Xiangxia.Greybox
 {
@@ -18,6 +20,7 @@ namespace Xiangxia.Greybox
         private DestructibleTerrain _terrain;
         private MetaProgression _meta;
         private PlayerController _player;
+        private readonly List<EnemyController> _enemies = new List<EnemyController>();
         private readonly List<string> _carriedBooks = new List<string>();
         private readonly Dictionary<string, CultivationState> _cultivation = new Dictionary<string, CultivationState>();
         private int _bookIndex;
@@ -30,8 +33,11 @@ namespace Xiangxia.Greybox
         private string _lastResult = "";
         private string _cultivationFeedback = ""; // 功法成长独立一行，不被攻击结果覆盖
         private int _seenDodgeEventId;
-        private const int MapLevel = 1;        // 灰盒出生地村 = 1 级
+        private int _levelIndex = 0;           // 当前关卡索引，村=0
+        private int _mapLevel = 1;             // 当前关卡等级（经验系数用）
         private const float ExpPerAttack = 20f; // 每次成功攻击给当前功法的基础经验
+        private int _kills;
+        private bool _cleared;                  // 本层是否已清场
 
         private Text _hudText;
         private int _seed = 42;
@@ -106,11 +112,16 @@ namespace Xiangxia.Greybox
             rect.sizeDelta = new Vector2(-24f, 620f);
         }
 
-        private void StartRun()
+        private void StartRun(bool resetCultivation = true)
         {
             if (_terrain != null) Destroy(_terrain.gameObject);
             if (_player != null) Destroy(_player.gameObject);
-            ResetCultivation();
+            ClearEnemies();
+            if (resetCultivation) ResetCultivation();
+            _kills = 0;
+            _cleared = false;
+            if (_levelIndex >= LevelSystem.Count) _levelIndex = 0;
+            _mapLevel = LevelSystem.Get(_levelIndex).Level;
 
             var terrainGo = new GameObject("Terrain");
             terrainGo.transform.SetParent(transform, false);
@@ -133,8 +144,37 @@ namespace Xiangxia.Greybox
             if (book.MoveIds.Count > 0) _moveId = book.MoveIds[0];
             ValidateMove();
 
-            _lastResult = "新一局开始。携带功法层数已归零。F 键可注入经验验证升级。";
+            SpawnEnemies();
+            _lastResult = $"新一局开始（{MapLevelLabel()}）。敌人 {_enemies.Count} 只。空格攻击，敌人会反击。";
             RefreshCultivationFeedback();
+        }
+
+        private void ClearEnemies()
+        {
+            foreach (var e in _enemies)
+                if (e != null) Destroy(e.gameObject);
+            _enemies.Clear();
+        }
+
+        private void SpawnEnemies()
+        {
+            string enemyId = CombatSystem.PickEnemyId(_mapLevel);
+            int count = LevelSystem.EnemyCountFor(_levelIndex);
+            for (int i = 0; i < count; i++)
+            {
+                var go = new GameObject($"Enemy_{i}");
+                go.transform.SetParent(transform, false);
+                go.transform.position = new Vector3(4f + i * 1.6f, 0f, -1f);
+                var enemy = go.AddComponent<EnemyController>();
+                enemy.Init(enemyId, _player);
+                _enemies.Add(enemy);
+            }
+        }
+
+        private string MapLevelLabel()
+        {
+            var def = LevelSystem.Get(_levelIndex);
+            return def == null ? "未知" : $"{def.Name} ({def.Level}级)";
         }
 
         // 身法心法加成注入玩家控制器
@@ -159,12 +199,30 @@ namespace Xiangxia.Greybox
             if (Input.GetKeyDown(KeyCode.R)) SelectMoveSlot(3);
 
             if (Input.GetKeyDown(KeyCode.Tab)) SwitchBook();
+            if (Input.GetKeyDown(KeyCode.N)) AdvanceLevel();
             if (Input.GetKeyDown(KeyCode.F)) DebugAddExp();
             if (Input.GetKeyDown(KeyCode.G)) DebugFillToPreserve();
             if (Input.GetKeyDown(KeyCode.H)) DebugUnlockNext();
 
             if (Input.GetKeyDown(KeyCode.Space)) Attack();
-            if (Input.GetKeyDown(KeyCode.Backspace)) DieAndRespawn();
+            if (Input.GetKeyDown(KeyCode.Backspace)) DieAndRespawn(true);
+
+            // 清场提示：本层敌人全灭且还没提示过时，提示按 N 进下一层
+            if (!_cleared && _kills > 0 && AliveEnemies() == 0)
+            {
+                _cleared = true;
+                var next = LevelSystem.Next(_levelIndex);
+                _lastResult = next == null
+                    ? $"通关天宫！本局击杀 {_kills}。按 Backspace 死亡重开新局。"
+                    : $"清场！按 N 进入下一层：{next.Name} ({next.Level}级)。";
+            }
+
+            // 玩家血量归零自动死亡重开；Backspace 仍可手动触发，方便验证保留流程
+            if (_player != null && CombatSystem.PlayerDefeated(_player.Hp))
+            {
+                DieAndRespawn(false);
+                return;
+            }
 
             // 只在闪避发生的那一帧更新结果，避免每帧刷屏
             if (_player != null && _player.DodgeEventId != _seenDodgeEventId)
@@ -276,7 +334,7 @@ namespace Xiangxia.Greybox
             if (state != null)
             {
                 int before = state.Level;
-                CultivationSystem.GainExp(state, ExpPerAttack, MapLevel);
+                CultivationSystem.GainExp(state, ExpPerAttack, _mapLevel);
                 int ups = CultivationSystem.TryLevelUp(state, book.Tier);
                 if (ups > 0)
                 {
@@ -294,11 +352,72 @@ namespace Xiangxia.Greybox
             bool soilBreak = DamageDensity.CanBreak(density, DestructibleTerrain.SoilHardness);
             bool metalBreak = DamageDensity.CanBreak(density, DestructibleTerrain.MetalHardness);
 
-            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken}{levelInfo}";
+            // 命中判定从玩家实际位置起算（敌人会贴近到 1 格内），reach 用招式面积。
+            // 地形破坏仍用前方格 cx，两者分开，避免贴脸敌人漏判。
+            float ax = _player.transform.position.x;
+            float ay = _player.transform.position.y;
+            int enemyHits = 0;
+            int enemyKills = 0;
+            float killExp = 0f;
+            foreach (var enemy in _enemies)
+            {
+                if (enemy == null || enemy.IsDead) continue;
+                if (!CombatSystem.InAttackRange(ax, ay, enemy.transform.position.x, enemy.transform.position.y,
+                        move.Shape, density.Area, 1)) continue;
+                enemyHits++;
+                bool killed = enemy.TakeDamage(density.EffectiveDamage);
+                if (killed)
+                {
+                    enemyKills++;
+                    _kills++;
+                    killExp += CombatSystem.KillExp(GameDatabase.Enemies[enemy.EnemyId], _mapLevel);
+                }
+            }
+            if (killExp > 0f && state != null)
+            {
+                CultivationSystem.GainExp(state, killExp, _mapLevel);
+                int ups = CultivationSystem.TryLevelUp(state, book.Tier);
+                if (ups > 0)
+                    levelInfo += $" | 击杀升级 {state.Level} 层";
+            }
+
+            string combatInfo = enemyHits > 0
+                ? $" | 命中 {enemyHits} 敌 杀 {enemyKills} 得经验 {killExp:F0} | 剩余敌 {AliveEnemies()}"
+                : $" | 未命中敌人 | 剩余敌 {AliveEnemies()}";
+            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken}{levelInfo}{combatInfo}";
             RefreshCultivationFeedback();
         }
 
-        private void DieAndRespawn()
+        private int AliveEnemies()
+        {
+            int n = 0;
+            foreach (var e in _enemies) if (e != null && !e.IsDead) n++;
+            return n;
+        }
+
+        // 清场后按 N 进下一层：保留本局功法层数（roguelite 局内成长），只换关卡和敌人。
+        private void AdvanceLevel()
+        {
+            var next = LevelSystem.Next(_levelIndex);
+            if (next == null)
+            {
+                _lastResult = "已是天宫顶层，没有下一层。按 Backspace 死亡重开新局。";
+                return;
+            }
+            if (AliveEnemies() > 0)
+            {
+                _lastResult = $"本层还剩 {AliveEnemies()} 只敌人，清场后才能进下一层。";
+                return;
+            }
+
+            _levelIndex++;
+            _mapLevel = next.Level;
+            StartRun(false); // 进层保留本局功法层数，死亡重开才归零
+            _lastResult = $"进入 {MapLevelLabel()}：敌人 {_enemies.Count} 只，经验系数×{CultivationSystem.MapExpCoefficient(_mapLevel):F1}。功法层数保留。";
+        }
+
+        // manual=true 表示玩家主动按 Backspace；否则是血量归零自动触发。
+        private void DieAndRespawn(bool manual)
         {
             _deaths++;
             var preserved = CultivationSystem.SettleDeath(_cultivation.Values);
@@ -325,8 +444,10 @@ namespace Xiangxia.Greybox
             _meta.RollOffer();
             RefreshCarriedBooks();
             _bookIndex = 0;
+            _levelIndex = 0; // 死亡重开回村，从第一层重新爬
             StartRun();
-            _lastResult = $"死亡 {_deaths} 次 | 达6层保留: {preservedNames} | 新解锁: {newNames} | 解锁池 {unlockedBefore}→{_meta.Unlocked.Count} 本";
+            string cause = manual ? "手动死亡" : "血量归零死亡";
+            _lastResult = $"{cause} {_deaths} 次 | 达6层保留: {preservedNames} | 新解锁: {newNames} | 解锁池 {unlockedBefore}→{_meta.Unlocked.Count} 本";
         }
 
         // 灰盒调试键：给当前功法注入经验，快速验证升级链路
@@ -336,7 +457,7 @@ namespace Xiangxia.Greybox
             if (state == null) return;
             var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
             int before = state.Level;
-            CultivationSystem.GainExp(state, 500f, MapLevel);
+            CultivationSystem.GainExp(state, 500f, _mapLevel);
             int ups = CultivationSystem.TryLevelUp(state, book.Tier);
             RefreshCultivationFeedback();
             _lastResult = $"[调试] {book.Name} 注入 500 经验：{before}→{state.Level} 层（升 {ups} 级）倍率×{CultivationSystem.TotalMultiplier(state.Level):F2}";
@@ -396,8 +517,9 @@ namespace Xiangxia.Greybox
             string artMindNames = string.Join(", ", art.MindIds.ConvertAll(id => GameDatabase.Minds[id].Name));
 
             _hudText.text =
-                "仙侠横板 roguelite 灰盒 v0.12（倍率模式）\n" +
+                "仙侠横板 roguelite 灰盒 v0.13（倍率模式）\n" +
                 "==============================\n" +
+                $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +
                 $"招式: {move.Name} ({move.Shape}) 心法: {mindNames}\n" +
                 $"身法: {art.Name} 心法: {artMindNames} 位移+{_player.CurrentArtBonus:F1}\n" +
@@ -412,17 +534,20 @@ namespace Xiangxia.Greybox
                 "  1 / 2 / 3   切剑 / 棍 / 棒\n" +
                 "  Q W E R     切 4 个招式槽\n" +
                 "  Tab         切功法（自动切对应武器）\n" +
+                "  N           清场后进下一层\n" +
                 "  空格        释放（给功法加经验）\n" +
                 "  F           调试：注入 500 经验\n" +
                 "  G           调试：设为 6 层\n" +
                 "  H           调试：解锁下一本功法\n" +
-                "  Backspace   死亡重开\n\n" +
+                "  Backspace   手动死亡重开\n\n" +
                 "验证要点:\n" +
-                "  双击←/→ 看普通闪避结果行\n" +
-                "  空格后看「功法成长」行的经验/层数\n" +
-                "  跳跃中按 Shift 看空中身法结果行\n" +
-                "  G 设 6 层 + H 解锁新功法再死亡\n" +
-                "  → 新解锁功法进池，供选可能抽到\n\n" +
+                "  ↑跳起+双击方向 空中也能打（身法）\n" +
+                "  空格打敌人：结果行显示命中/击杀/经验\n" +
+                "  清场后按 N 进下一层，敌人变强\n" +
+                "  敌靠近会反击：血量下降、玩家闪红\n" +
+                "  血量归零自动死亡重开（不用按 Backspace）\n" +
+                "  双击←/→ / 方向键+Shift / 跳跃+Shift 三种位移\n" +
+                "  G 设 6 层 + H 解锁再死亡，看保留进池\n\n" +
                 $"结果: {_lastResult}\n";
         }
     }
