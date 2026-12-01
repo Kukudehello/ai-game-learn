@@ -12,6 +12,7 @@ namespace Xiangxia.Greybox
     public enum WeaponCategory { Sword, Staff, Fist }
     public enum DamageShape { Horizontal, Point }
     public enum MindType { Universal, Exclusive, Conflicting }
+    public enum MindSlot { Both, Book, Art } // 可装范围：通用两边/专用单边/互斥两边
 
     [Serializable]
     public class WeaponDef
@@ -67,13 +68,17 @@ namespace Xiangxia.Greybox
         public float DamageMultiplier;    // 倍率模式使用：1.0=无加成，1.25=+25%
         public int AreaDelta;
         public float MoveDistanceBonus;
+        public MindSlot Slot = MindSlot.Both;      // 可装范围，默认两边都能装
+        public float OppositePenalty = 0f;         // 互斥心法：装一边时对另一系统的削弱（如重力减速 -0.5 倍率）
 
         public MindDef(string id, string name, MindType type, float damageBonus = 0f,
-            int areaDelta = 0, float moveBonus = 0f, float damageMult = 1f)
+            int areaDelta = 0, float moveBonus = 0f, float damageMult = 1f,
+            MindSlot slot = MindSlot.Both, float oppositePenalty = 0f)
         {
             Id = id; Name = name; Type = type;
             FlatDamageBonus = damageBonus; DamageMultiplier = damageMult;
             AreaDelta = areaDelta; MoveDistanceBonus = moveBonus;
+            Slot = slot; OppositePenalty = oppositePenalty;
         }
     }
 
@@ -191,8 +196,9 @@ namespace Xiangxia.Greybox
             Minds["condense"] = new MindDef("condense", "凝劲", MindType.Universal, 0f, -1, 0f, 1.10f);
             Minds["heavy"]    = new MindDef("heavy", "沉劲", MindType.Universal, 5f, 1, 0f, 1.35f);
             Minds["swift"]    = new MindDef("swift", "疾风", MindType.Universal, 0f, 0, 3f, 1.05f);
-            Minds["wall"]     = new MindDef("wall", "壁障", MindType.Exclusive, 0f, 0, 1f, 1.08f);
-            Minds["gravity"]  = new MindDef("gravity", "重力", MindType.Conflicting, 4f, 0, -2f, 1.40f);
+            Minds["wall"]     = new MindDef("wall", "壁障", MindType.Exclusive, 0f, 0, 1f, 1.08f, MindSlot.Art);
+            // 重力：装功法槽加招式倍率×1.40，但同时削弱身法位移 50%（OppositePenalty）；反之亦然。
+            Minds["gravity"]  = new MindDef("gravity", "重力", MindType.Conflicting, 4f, 0, -2f, 1.40f, MindSlot.Both, 0.5f);
 
             var swordBook = new ArtBookDef("book_sword", "青锋剑诀", WeaponCategory.Sword);
             swordBook.MoveIds.AddRange(new[] { "slashi", "pierce", "cleave", "basic" });

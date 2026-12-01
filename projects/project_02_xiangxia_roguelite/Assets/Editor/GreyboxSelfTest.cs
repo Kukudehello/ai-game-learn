@@ -30,6 +30,7 @@ namespace Xiangxia.Greybox.Editor
             TestDodgeDistance();
             TestDoubleTapInput();
             TestCombatCore();
+            TestMindLoadout();
             TestLevelProgression();
             TestDensityValues();
             TestMultiplierMode();
@@ -46,7 +47,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.14 ===",
+                "=== 灰盒逻辑自测 v0.15 ===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -216,6 +217,73 @@ namespace Xiangxia.Greybox.Editor
                 $"无敌时仍为 {hp:F0}");
             Check("玩家血量归零判死亡", CombatSystem.PlayerDefeated(0f) && !CombatSystem.PlayerDefeated(1f),
                 "0 判死，1 未死");
+        }
+
+        private static void TestMindLoadout()
+        {
+            var lo = new MindLoadout();
+            Check("功法槽=4身法槽=2", MindLoadout.BookSlots == 4 && MindLoadout.ArtSlots == 2,
+                $"功法 {MindLoadout.BookSlots} / 身法 {MindLoadout.ArtSlots}");
+            Check("每心法起始一份", lo.Owned("power") == 1 && lo.Owned("swift") == 1,
+                "大力/疾风各 1 份");
+
+            Check("通用心法可装功法槽", lo.Equip("power", MindSlot.Book) && lo.Book.Count == 1,
+                "大力进功法槽");
+            Check("一份装两边会被拒", !lo.Equip("power", MindSlot.Art) && lo.Art.Count == 0,
+                "大力只有 1 份，装功法后余量 0，装身法被拒");
+            bool bothEquipped = lo.Equip("gravity", MindSlot.Book) && lo.Equip("gravity", MindSlot.Art);
+            var bookList = new List<string>(lo.Book);
+            var artList = new List<string>(lo.Art);
+            Check("同一心法需两份才能两边生效", bothEquipped
+                && bookList.Contains("gravity") && artList.Contains("gravity"),
+                "重力有 2 份，可同时装功法和身法槽");
+            Check("份数用尽不能再装", !lo.Equip("gravity", MindSlot.Book) && lo.Available("gravity") == 0,
+                "重力两份都装上，第三份拒绝");
+
+            lo.Clear();
+            Check("专用心法只能装身法槽",
+                !lo.Equip("wall", MindSlot.Book) && lo.Equip("wall", MindSlot.Art),
+                "壁障(身法专用)装功法被拒、装身法成功");
+            Check("未知道心法不能装", !lo.Equip("not_exist", MindSlot.Book), "库存无此心法");
+
+            lo.Clear();
+            lo.Equip("power", MindSlot.Book);
+            float powerMult = lo.BookMultiplier();
+            Check("功法槽心法提倍率", Mathf.Approximately(powerMult, 1.25f),
+                $"大力 ×1.25，实际 {powerMult:F2}");
+            lo.Clear();
+            lo.Equip("power", MindSlot.Art);
+            Check("通用心法装身法不加招式倍率", Mathf.Approximately(lo.BookMultiplier(), 1f),
+                "装身法槽的力不进功法倍率");
+
+            lo.Clear();
+            lo.Equip("swift", MindSlot.Art);
+            Check("身法槽心法加位移", Mathf.Approximately(lo.ArtDistanceBonus(), 3f),
+                $"疾风 +3 格，实际 {lo.ArtDistanceBonus():F1}");
+
+            lo.Clear();
+            lo.Equip("gravity", MindSlot.Book);
+            float gravityMult = lo.BookMultiplier();
+            Check("互斥装功法槽加招式", gravityMult > 1f, $"重力 ×{gravityMult:F2}");
+            lo.Equip("swift", MindSlot.Art);
+            float bonusWithGravity = lo.ArtDistanceBonus();
+            Check("互斥装功法槽削弱身法", bonusWithGravity < 3f,
+                $"疾风 +3 被重力削到 {bonusWithGravity:F1}");
+            string hint = lo.ConflictHint();
+            Check("互斥有清晰提示", hint.IndexOf("重力") >= 0 && hint.IndexOf("身法") >= 0,
+                hint);
+
+            lo.Clear();
+            lo.Equip("gravity", MindSlot.Art);
+            Check("互斥装身法槽削弱招式", lo.BookMultiplier() < 1f,
+                $"重力装身法槽 → 招式 ×{lo.BookMultiplier():F2}");
+
+            lo.Clear();
+            // 用 6 个不同心法各一份去塞，测的是槽位上限（4）而不是库存上限。
+            string[] fillers = { "power", "focus", "sharp", "condense", "heavy", "swift" };
+            foreach (var id in fillers) lo.Equip(id, MindSlot.Book);
+            Check("功法槽满4个", lo.Book.Count == MindLoadout.BookSlots,
+                $"塞 6 个不同心法，实际装 {lo.Book.Count} 个（上限4）");
         }
 
         private static void TestLevelProgression()
