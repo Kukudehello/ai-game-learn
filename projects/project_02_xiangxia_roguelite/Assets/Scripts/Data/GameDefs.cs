@@ -1,0 +1,200 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+// 灰盒数据定义：全部用代码写死，不用外部配置表和素材。
+// v0.6：加破坏形状、心法分类、8 心法、身法载体。
+// v0.10：加功法→对应武器的优先匹配，供切换功法时自动换武器。
+
+namespace Xiangxia.Greybox
+{
+    public enum WeaponCategory { Sword, Staff, Fist }
+    public enum DamageShape { Horizontal, Point }
+    public enum MindType { Universal, Exclusive, Conflicting }
+
+    [Serializable]
+    public class WeaponDef
+    {
+        public string Id;
+        public string Name;
+        public WeaponCategory Category;
+        public float BaseDamage;
+        public float ColorR;
+        public float ColorG;
+        public float ColorB;
+
+        public WeaponDef(string id, string name, WeaponCategory cat, float dmg, Color color)
+        {
+            Id = id; Name = name; Category = cat; BaseDamage = dmg;
+            ColorR = color.r; ColorG = color.g; ColorB = color.b;
+        }
+
+        public Color GetColor() => new Color(ColorR, ColorG, ColorB, 1f);
+    }
+
+    // 招式：伤害系数 × 覆盖格数；Shape 决定破坏格子怎么排布。
+    [Serializable]
+    public class MoveDef
+    {
+        public string Id;
+        public string Name;
+        public float DamageMultiplier;
+        public int CoverCells;
+        public DamageShape Shape;
+        public WeaponCategory AllowedCategory;
+        public bool IsUniversal;
+
+        public MoveDef(string id, string name, float mult, int cells, DamageShape shape,
+            WeaponCategory cat, bool universal = false)
+        {
+            Id = id; Name = name; DamageMultiplier = mult; CoverCells = cells; Shape = shape;
+            AllowedCategory = cat; IsUniversal = universal;
+        }
+
+        public bool Fits(WeaponCategory cat) => IsUniversal || AllowedCategory == cat;
+    }
+
+    // 心法：灰盒用加法（倍率改造延后）。
+    // FlatDamageBonus 影响招式，MoveDistanceBonus 影响身法位移，AreaDelta 影响破坏面积。
+    [Serializable]
+    public class MindDef
+    {
+        public string Id;
+        public string Name;
+        public MindType Type;
+        public float FlatDamageBonus;     // 当前灰盒加法模式使用
+        public float DamageMultiplier;    // 倍率模式使用：1.0=无加成，1.25=+25%
+        public int AreaDelta;
+        public float MoveDistanceBonus;
+
+        public MindDef(string id, string name, MindType type, float damageBonus = 0f,
+            int areaDelta = 0, float moveBonus = 0f, float damageMult = 1f)
+        {
+            Id = id; Name = name; Type = type;
+            FlatDamageBonus = damageBonus; DamageMultiplier = damageMult;
+            AreaDelta = areaDelta; MoveDistanceBonus = moveBonus;
+        }
+    }
+
+    // 功法秘籍：插招式和心法，带类别标签。
+    [Serializable]
+    public class ArtBookDef
+    {
+        public string Id;
+        public string Name;
+        public WeaponCategory Category;
+        public List<string> MoveIds = new List<string>();
+        public List<string> MindIds = new List<string>();
+        public int SlotCount = 4;
+        public ArtTier Tier = ArtTier.Low; // 功法阶位：决定升层经验需求
+
+        public ArtBookDef(string id, string name, WeaponCategory cat, ArtTier tier = ArtTier.Low)
+        {
+            Id = id; Name = name; Category = cat; Tier = tier;
+        }
+    }
+
+    // 身法：与功法同级的载体，只插心法，不插招式。
+    [Serializable]
+    public class MovementArtDef
+    {
+        public string Id;
+        public string Name;
+        public List<string> MindIds = new List<string>();
+        public int SlotCount = 2;
+        public float BaseDistance = 3f; // 闪避基础位移格数
+
+        public MovementArtDef(string id, string name)
+        {
+            Id = id; Name = name;
+        }
+
+        public float TotalDistanceBonus(List<MindDef> minds)
+        {
+            float bonus = 0f;
+            if (minds == null) return bonus;
+            foreach (var m in minds) if (m != null) bonus += m.MoveDistanceBonus;
+            return bonus;
+        }
+    }
+
+    public static class GameDatabase
+    {
+        public static readonly Dictionary<string, WeaponDef> Weapons = new Dictionary<string, WeaponDef>();
+        public static readonly Dictionary<string, MoveDef> Moves = new Dictionary<string, MoveDef>();
+        public static readonly Dictionary<string, MindDef> Minds = new Dictionary<string, MindDef>();
+        public static readonly Dictionary<string, ArtBookDef> ArtBooks = new Dictionary<string, ArtBookDef>();
+        public static readonly Dictionary<string, MovementArtDef> MovementArts = new Dictionary<string, MovementArtDef>();
+
+        // 切功法时优先配一把类别匹配的武器；灰盒暂无拳类武器，返回 null 表示保留原武器。
+        public static string PreferredWeaponIdForBook(string bookId)
+        {
+            if (!ArtBooks.TryGetValue(bookId, out var book)) return null;
+            var preferred = new[] { "sword", "staff", "club" };
+            foreach (var id in preferred)
+                if (Weapons.TryGetValue(id, out var w) && w.Category == book.Category)
+                    return id;
+            return null;
+        }
+
+        static GameDatabase()
+        {
+            Weapons["sword"] = new WeaponDef("sword", "青锋剑", WeaponCategory.Sword, 10f, new Color(0.4f, 0.8f, 1f));
+            Weapons["staff"] = new WeaponDef("staff", "玄木棍", WeaponCategory.Staff, 12f, new Color(0.9f, 0.7f, 0.3f));
+            Weapons["club"]  = new WeaponDef("club", "玄铁棒", WeaponCategory.Staff, 14f, new Color(0.7f, 0.6f, 0.5f));
+
+            // 横斩/横扫/剑气/旋棍 = 水平条带；刺击/戳击/泛击/爆劲 = 点状。
+            Moves["slashi"]  = new MoveDef("slashi", "横斩", 1.0f, 4, DamageShape.Horizontal, WeaponCategory.Sword);
+            Moves["pierce"]  = new MoveDef("pierce", "刺击", 1.8f, 1, DamageShape.Point, WeaponCategory.Sword);
+            Moves["cleave"]  = new MoveDef("cleave", "剑气", 1.3f, 3, DamageShape.Horizontal, WeaponCategory.Sword);
+            Moves["sweep"]   = new MoveDef("sweep", "横扫", 0.9f, 8, DamageShape.Horizontal, WeaponCategory.Staff);
+            Moves["jab"]     = new MoveDef("jab", "戳击", 1.7f, 1, DamageShape.Point, WeaponCategory.Staff);
+            Moves["whirl"]   = new MoveDef("whirl", "旋棍", 1.1f, 6, DamageShape.Horizontal, WeaponCategory.Staff);
+            Moves["basic"]   = new MoveDef("basic", "泛击", 1.0f, 2, DamageShape.Point, WeaponCategory.Sword, universal: true);
+            Moves["burst"]   = new MoveDef("burst", "爆劲", 2.0f, 1, DamageShape.Point, WeaponCategory.Sword, universal: true);
+
+            // 8 心法：通用为主，1 专用，1 互斥（互斥先定义不启用）。
+            // 加法值（当前默认）与倍率值（待切换，数值为按加法量级估的起点，需实测调平衡）。
+            Minds["power"]    = new MindDef("power", "大力", MindType.Universal, 3f, 0, 2f, 1.25f);
+            Minds["focus"]    = new MindDef("focus", "凝神", MindType.Universal, 1.5f, 0, 0f, 1.12f);
+            Minds["sharp"]    = new MindDef("sharp", "锋锐", MindType.Universal, 2f, -1, 0f, 1.18f);
+            Minds["condense"] = new MindDef("condense", "凝劲", MindType.Universal, 0f, -1, 0f, 1.10f);
+            Minds["heavy"]    = new MindDef("heavy", "沉劲", MindType.Universal, 5f, 1, 0f, 1.35f);
+            Minds["swift"]    = new MindDef("swift", "疾风", MindType.Universal, 0f, 0, 3f, 1.05f);
+            Minds["wall"]     = new MindDef("wall", "壁障", MindType.Exclusive, 0f, 0, 1f, 1.08f);
+            Minds["gravity"]  = new MindDef("gravity", "重力", MindType.Conflicting, 4f, 0, -2f, 1.40f);
+
+            var swordBook = new ArtBookDef("book_sword", "青锋剑诀", WeaponCategory.Sword);
+            swordBook.MoveIds.AddRange(new[] { "slashi", "pierce", "cleave", "basic" });
+            swordBook.MindIds.AddRange(new[] { "power", "sharp" });
+            ArtBooks[swordBook.Id] = swordBook;
+
+            var staffBook = new ArtBookDef("book_staff", "长柄通诀", WeaponCategory.Staff, ArtTier.Mid);
+            staffBook.MoveIds.AddRange(new[] { "sweep", "jab", "whirl", "burst" });
+            staffBook.MindIds.AddRange(new[] { "condense", "heavy" });
+            ArtBooks[staffBook.Id] = staffBook;
+
+            // 另 3 本功法初始不解锁，用于验证"6 层保留→进解锁池→随机供选"的完整链路。
+            // 拳诀暂时只有泛用招式可配（灰盒未做拳专属武器/招式），保留类别标签占位。
+            var fistBook = new ArtBookDef("book_fist", "寸劲拳诀", WeaponCategory.Fist, ArtTier.Low);
+            fistBook.MoveIds.AddRange(new[] { "basic", "burst" });
+            fistBook.MindIds.AddRange(new[] { "power", "focus" });
+            ArtBooks[fistBook.Id] = fistBook;
+
+            var highSword = new ArtBookDef("book_sword_high", "青冥剑经", WeaponCategory.Sword, ArtTier.High);
+            highSword.MoveIds.AddRange(new[] { "slashi", "pierce", "cleave", "burst" });
+            highSword.MindIds.AddRange(new[] { "sharp", "focus" });
+            ArtBooks[highSword.Id] = highSword;
+
+            var highStaff = new ArtBookDef("book_staff_high", "震山棍谱", WeaponCategory.Staff, ArtTier.High);
+            highStaff.MoveIds.AddRange(new[] { "sweep", "jab", "whirl", "basic" });
+            highStaff.MindIds.AddRange(new[] { "heavy", "gravity" });
+            ArtBooks[highStaff.Id] = highStaff;
+
+            // 身法：只插心法。默认插疾风，验证位移加成。
+            var art = new MovementArtDef("art_cloud", "游云身法");
+            art.MindIds.Add("swift");
+            MovementArts[art.Id] = art;
+        }
+    }
+}

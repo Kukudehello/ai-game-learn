@@ -1,0 +1,27 @@
+# WorkBuddy 本地记忆与临时文件（按项目约定不提交）
+.workbuddy/
+temp/
+
+# Unity / 团结引擎生成目录
+**/Library/
+**/Temp/
+**/Logs/
+**/obj/
+**/Build/
+**/Builds/
+**/UserSettings/
+**/.vs/
+**/.idea/
+**/*.csproj
+**/*.sln
+**/*.user
+**/*.pidb
+**/*.booproj
+
+# 团结 AI 插件本地缓存与锁文件（不是游戏源码）
+**/.codely-cli/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+*.swp

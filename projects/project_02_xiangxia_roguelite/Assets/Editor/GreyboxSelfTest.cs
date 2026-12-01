@@ -1,0 +1,415 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using Xiangxia.Greybox;
+
+// 灰盒逻辑自测：批处理模式用 -executeMethod 运行，不依赖渲染和画面。
+// 覆盖可自动化的验证；画面/手感/帧率必须在编辑器里人工看。
+
+namespace Xiangxia.Greybox.Editor
+{
+    public static class GreyboxSelfTest
+    {
+        private static readonly List<string> Results = new List<string>();
+        private static int _pass;
+        private static int _fail;
+
+        [MenuItem("Tools/Greybox/Self Test")]
+        public static void Run()
+        {
+            Results.Clear();
+            _pass = 0;
+            _fail = 0;
+
+            TestDatabaseScale();
+            TestDamageShape();
+            TestMindTypes();
+            TestMovementArt();
+            TestDodgeDistance();
+            TestDensityValues();
+            TestMultiplierMode();
+            TestCategoryMatching();
+            TestBookWeaponBinding();
+            TestMindAreaDelta();
+            TestMinAreaThreshold();
+            TestMetaProgression();
+            TestPreservationVisibility();
+            TestCultivation();
+            TestCultivationMultiplier();
+            TestDefaultModeAcceptance();
+            TestDatabaseIntegrity();
+
+            var report = new List<string>
+            {
+                "=== 灰盒逻辑自测 v0.10 ===",
+                $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
+                $"通过: {_pass}, 失败: {_fail}",
+                ""
+            };
+            report.AddRange(Results);
+
+            string text = string.Join("\n", report);
+            Debug.Log(text);
+
+            string outPath = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "selftest_result.txt");
+            File.WriteAllText(outPath, text, System.Text.Encoding.UTF8);
+
+            if (_fail > 0)
+                throw new Exception($"灰盒自测失败 {_fail} 项，详见 {outPath}");
+        }
+
+        private static void Check(string name, bool condition, string detail)
+        {
+            string status = condition ? "PASS" : "FAIL";
+            if (condition) _pass++; else _fail++;
+            Results.Add($"[{status}] {name} — {detail}");
+        }
+
+        private static void TestDatabaseScale()
+        {
+            Check("武器数量=3", GameDatabase.Weapons.Count == 3, $"实际 {GameDatabase.Weapons.Count}");
+            Check("招式数量=8", GameDatabase.Moves.Count == 8, $"实际 {GameDatabase.Moves.Count}");
+            Check("心法数量=8", GameDatabase.Minds.Count == 8, $"实际 {GameDatabase.Minds.Count}");
+            Check("功法数量=5", GameDatabase.ArtBooks.Count == 5, $"实际 {GameDatabase.ArtBooks.Count}");
+            Check("身法数量=1", GameDatabase.MovementArts.Count == 1, $"实际 {GameDatabase.MovementArts.Count}");
+        }
+
+        private static void TestDamageShape()
+        {
+            var slash = GameDatabase.Moves["slashi"];
+            var pierce = GameDatabase.Moves["pierce"];
+            Check("横斩=水平形状", slash.Shape == DamageShape.Horizontal, $"slashi 形状 {slash.Shape}");
+            Check("刺击=点状形状", pierce.Shape == DamageShape.Point, $"pierce 形状 {pierce.Shape}");
+
+            var hCells = DestructibleTerrain.ShapeCells(5, 3, DamageShape.Horizontal, 4);
+            bool allSameRow = hCells.TrueForAll(c => c.y == 3);
+            bool contiguous = hCells.Count >= 3;
+            Check("水平形状只占一行", allSameRow && contiguous, $"覆盖 {hCells.Count} 格，全在 y=3");
+
+            var pCells = DestructibleTerrain.ShapeCells(5, 3, DamageShape.Point, 1);
+            Check("点状形状只占一格", pCells.Count == 1 && pCells[0].x == 5 && pCells[0].y == 3,
+                $"覆盖 {pCells.Count} 格，中心 (5,3)");
+        }
+
+        private static void TestMindTypes()
+        {
+            int universal = 0, exclusive = 0, conflicting = 0;
+            foreach (var kv in GameDatabase.Minds)
+            {
+                switch (kv.Value.Type)
+                {
+                    case MindType.Universal: universal++; break;
+                    case MindType.Exclusive: exclusive++; break;
+                    case MindType.Conflicting: conflicting++; break;
+                }
+            }
+            Check("通用心法为主", universal >= 5, $"通用 {universal} / 专用 {exclusive} / 互斥 {conflicting}");
+            Check("三类心法都存在", universal > 0 && exclusive > 0 && conflicting > 0,
+                "通用/专用/互斥各至少 1 个");
+        }
+
+        private static void TestMovementArt()
+        {
+            var art = GameDatabase.MovementArts["art_cloud"];
+            var swift = GameDatabase.Minds["swift"];
+            var minds = new List<MindDef> { swift };
+            float bonus = art.TotalDistanceBonus(minds);
+            Check("身法只插心法", art.MindIds.Count > 0, $"心法 {string.Join(",", art.MindIds)}");
+            Check("疾风增加身法位移", bonus > 0f, $"位移加成 +{bonus:F1} 格");
+            Check("身法槽位=2", art.SlotCount == 2, $"实际 {art.SlotCount}");
+
+            float baseDist = art.BaseDistance;
+            Check("身法总位移大于基础", baseDist + bonus > baseDist,
+                $"基础 {baseDist:F1} → 加成后 {baseDist + bonus:F1}");
+        }
+
+        private static void TestDodgeDistance()
+        {
+            float baseDist = 1f;
+            float artBonus = 3f; // 疾风
+            float plain = PlayerController.ComputeDodgeDistance(baseDist, artBonus, false);
+            float withArt = PlayerController.ComputeDodgeDistance(baseDist, artBonus, true);
+            Check("普通闪避固定 1 格", Mathf.Approximately(plain, 1f), $"实际 {plain:F1} 格");
+            Check("方向键身法叠加心法", Mathf.Approximately(withArt, 4f), $"实际 {withArt:F1} 格");
+            Check("身法明显远于普通闪避", withArt - plain >= 2f, $"差 {withArt - plain:F1} 格，玩家可感知");
+            float negative = PlayerController.ComputeDodgeDistance(baseDist, -2f, true);
+            Check("负加成不会倒退位移", Mathf.Approximately(negative, 1f), $"重力类负加成时仍为 {negative:F1} 格");
+        }
+
+        private static void TestDensityValues()
+        {
+            var sword = GameDatabase.Weapons["sword"];
+            var staff = GameDatabase.Weapons["staff"];
+            var club = GameDatabase.Weapons["club"];
+            var slashi = GameDatabase.Moves["slashi"];
+            var pierce = GameDatabase.Moves["pierce"];
+            var power = GameDatabase.Minds["power"];
+            var focus = GameDatabase.Minds["focus"];
+            var minds = new[] { power, focus };
+
+            var slash = DamageDensity.Evaluate(sword, slashi, minds);
+            Check("横斩破土", DamageDensity.CanBreak(slash, DestructibleTerrain.SoilHardness),
+                $"劲压 {slash.Density:F1} vs 土 {DestructibleTerrain.SoilHardness}");
+            Check("横斩不破金铁", !DamageDensity.CanBreak(slash, DestructibleTerrain.MetalHardness),
+                $"劲压 {slash.Density:F1} vs 金铁 {DestructibleTerrain.MetalHardness}");
+
+            var pierceSword = DamageDensity.Evaluate(sword, pierce, minds);
+            Check("刺击破金铁", DamageDensity.CanBreak(pierceSword, DestructibleTerrain.MetalHardness),
+                $"劲压 {pierceSword.Density:F1} vs 金铁 {DestructibleTerrain.MetalHardness}");
+            Check("密度随武器数值变化",
+                DamageDensity.Evaluate(staff, pierce, minds).Density > pierceSword.Density &&
+                DamageDensity.Evaluate(club, pierce, minds).Density > DamageDensity.Evaluate(staff, pierce, minds).Density,
+                "剑 < 棍 < 棒");
+        }
+
+        private static void TestMultiplierMode()
+        {
+            var sword = GameDatabase.Weapons["sword"];
+            var slash = GameDatabase.Moves["slashi"];
+            var power = GameDatabase.Minds["power"];
+            var focus = GameDatabase.Minds["focus"];
+
+            var plain = DamageDensity.EvaluateMultiplier(sword, slash, null);
+            var withPower = DamageDensity.EvaluateMultiplier(sword, slash, new[] { power });
+            var both = DamageDensity.EvaluateMultiplier(sword, slash, new[] { power, focus });
+
+            Check("倍率模式无加成=武器×招式", Mathf.Approximately(plain.EffectiveDamage, 10f),
+                $"实际 {plain.EffectiveDamage:F1}");
+            Check("倍率模式心法连乘", Mathf.Approximately(both.EffectiveDamage, 10f * 1.25f * 1.12f),
+                $"大力×凝神 = {both.EffectiveDamage:F2}");
+            Check("倍率模式心法增伤", withPower.EffectiveDamage > plain.EffectiveDamage,
+                $"{plain.EffectiveDamage:F1} → {withPower.EffectiveDamage:F1}");
+
+            var levelBoost = DamageDensity.EvaluateMultiplier(sword, slash, null, 1.5f, 1.2f);
+            Check("功法层数倍率叠加", Mathf.Approximately(levelBoost.EffectiveDamage, 18f),
+                $"10 × 1.5 × 1.2 = {levelBoost.EffectiveDamage:F1}");
+
+            // 旧加法方法保留，供对照；游戏默认已走倍率模式
+            var legacy = DamageDensity.Evaluate(sword, slash, new[] { power, focus });
+            Check("旧加法方法保留作对照", Mathf.Approximately(legacy.EffectiveDamage, 14.5f),
+                $"(10+3+1.5)×1.0 = {legacy.EffectiveDamage:F1}");
+        }
+
+        private static void TestCategoryMatching()
+        {
+            var slash = GameDatabase.Moves["slashi"];
+            var sweep = GameDatabase.Moves["sweep"];
+            var basic = GameDatabase.Moves["basic"];
+            var burst = GameDatabase.Moves["burst"];
+
+            Check("剑招式不匹配棍棒", !slash.Fits(WeaponCategory.Staff), "slashi 只允许剑");
+            Check("长柄招式匹配棍棒", sweep.Fits(WeaponCategory.Staff), "sweep 允许长柄");
+            Check("泛用招式匹配三类", basic.Fits(WeaponCategory.Sword) && basic.Fits(WeaponCategory.Staff) && basic.Fits(WeaponCategory.Fist),
+                "basic 应匹配全部类别");
+            Check("泛用爆劲匹配棍棒", burst.Fits(WeaponCategory.Staff), "burst 允许长柄");
+        }
+
+        private static void TestBookWeaponBinding()
+        {
+            string swordWeapon = GameDatabase.PreferredWeaponIdForBook("book_sword");
+            string staffWeapon = GameDatabase.PreferredWeaponIdForBook("book_staff");
+            string swordText = swordWeapon ?? "(null)";
+            string staffText = staffWeapon ?? "(null)";
+
+            Check("剑诀自动配剑", swordWeapon == "sword", $"实际 {swordText}");
+            Check("长柄诀自动配棍而非棒", staffWeapon == "staff", $"实际 {staffText}");
+            Check("高阶剑诀自动配剑", GameDatabase.PreferredWeaponIdForBook("book_sword_high") == "sword",
+                "青冥剑经 → 青锋剑");
+            Check("高阶棍谱自动配棍", GameDatabase.PreferredWeaponIdForBook("book_staff_high") == "staff",
+                "震山棍谱 → 玄木棍");
+            Check("拳诀无对应武器返回空", GameDatabase.PreferredWeaponIdForBook("book_fist") == null,
+                "灰盒暂无拳类武器，应保留原武器并用泛用招式");
+        }
+
+        private static void TestMindAreaDelta()
+        {
+            var sword = GameDatabase.Weapons["sword"];
+            var slash = GameDatabase.Moves["slashi"];
+            var plain = DamageDensity.Evaluate(sword, slash, null);
+            var condensed = DamageDensity.Evaluate(sword, slash, new[] { GameDatabase.Minds["condense"] });
+            var sharp = DamageDensity.Evaluate(sword, slash, new[] { GameDatabase.Minds["sharp"] });
+
+            Check("缩面积心法提高劲压", condensed.Density > plain.Density,
+                $"基础 {plain.Density:F1} → 凝劲 {condensed.Density:F1}");
+            Check("锋锐同时加伤害缩面积", sharp.Density > plain.Density,
+                $"基础 {plain.Density:F1} → 锋锐 {sharp.Density:F1}");
+            Check("面积钳制不被缩到 0", condensed.Area >= DamageDensity.MinArea,
+                $"实际面积 {condensed.Area:F1}");
+        }
+
+        private static void TestMinAreaThreshold()
+        {
+            var dummy = new MoveDef("test", "测试", 10f, 0, DamageShape.Point, WeaponCategory.Sword);
+            var r = DamageDensity.Evaluate(GameDatabase.Weapons["sword"], dummy, null);
+            Check("最小面积阈值生效", r.Area >= DamageDensity.MinArea,
+                $"面积被钳制到 {r.Area:F1}，下限 {DamageDensity.MinArea}");
+        }
+
+        private static void TestMetaProgression()
+        {
+            var meta = new MetaProgression();
+            Check("初始池含剑诀", meta.IsUnlocked("book_sword"), "初始解锁 book_sword");
+            Check("初始池含长柄诀", meta.IsUnlocked("book_staff"), "初始解锁 book_staff");
+            Check("初始池不是全部功法", meta.Unlocked.Count < GameDatabase.ArtBooks.Count,
+                $"初始 {meta.Unlocked.Count} / 共 {GameDatabase.ArtBooks.Count} 本，留出可解锁空间");
+            Check("随机三本不超上限", meta.Offer.Count <= 3, $"实际 {meta.Offer.Count} 本");
+            bool fresh = meta.Unlock("book_fist");
+            Check("新解锁返回 true", fresh, "首次解锁 book_fist 返回真");
+            Check("解锁新功法后仍在池", meta.IsUnlocked("book_fist") && meta.IsUnlocked("book_sword"),
+                "旧功法不丢失");
+            bool again = meta.Unlock("book_fist");
+            Check("重复解锁返回 false", !again, "已在池则不算新解锁");
+            var offerList = new List<string>(meta.Offer);
+            Check("随机供选不含未解锁", !offerList.Contains("book_sword_high") || meta.IsUnlocked("book_sword_high"),
+                "供选只来自解锁池");
+        }
+
+        private static void TestPreservationVisibility()
+        {
+            // 复现用户反馈：只有 2 本且都在池里时，保留看不出效果。
+            // 现在补到 5 本、初始只解锁 2 本，保留一本未解锁的高阶功法应当让池子变大。
+            var meta = new MetaProgression();
+            int before = meta.Unlocked.Count;
+            bool wasLocked = !meta.IsUnlocked("book_sword_high");
+            bool newly = meta.Unlock("book_sword_high");
+            Check("保留未解锁功法能扩大池", wasLocked && newly && meta.Unlocked.Count == before + 1,
+                $"解锁池 {before} → {meta.Unlocked.Count} 本");
+
+            // 已解锁功法再保留不应重复计数
+            int afterFirst = meta.Unlocked.Count;
+            bool dup = meta.Unlock("book_sword_high");
+            Check("已解锁功法不重复进池", !dup && meta.Unlocked.Count == afterFirst,
+                $"重复解锁后仍 {meta.Unlocked.Count} 本");
+
+            // 随机供选来自解锁池，且池大于供选数时供选应覆盖多种功法
+            var offer = new List<string>(meta.Offer);
+            Check("供选来自解锁池", offer.TrueForAll(id => meta.IsUnlocked(id)),
+                $"供选 {string.Join(",", offer)}");
+            Check("池足够时供选有 3 本", offer.Count == 3, $"实际 {offer.Count} 本");
+        }
+
+        private static void TestCultivation()
+        {
+            Check("功法满级=9", CultivationSystem.MaxLevel == 9, $"实际 {CultivationSystem.MaxLevel}");
+            Check("保留门槛=6层", CultivationSystem.PreserveLevel == 6, $"实际 {CultivationSystem.PreserveLevel}");
+            Check("强化节点=3/6/9",
+                CultivationSystem.HasStrengthen(3) && CultivationSystem.HasStrengthen(6) &&
+                CultivationSystem.HasStrengthen(9) && !CultivationSystem.HasStrengthen(4),
+                "3/6/9 有强化，4 层没有");
+            Check("高级地图经验加成",
+                CultivationSystem.MapExpCoefficient(9) > CultivationSystem.MapExpCoefficient(6) &&
+                CultivationSystem.MapExpCoefficient(6) > CultivationSystem.MapExpCoefficient(1),
+                $"村1={CultivationSystem.MapExpCoefficient(1):F1} 渊6={CultivationSystem.MapExpCoefficient(6):F1} 天宫9={CultivationSystem.MapExpCoefficient(9):F1}");
+            Check("高阶功法更难升层",
+                CultivationSystem.ExpToNext(ArtTier.High, 0) > CultivationSystem.ExpToNext(ArtTier.Low, 0),
+                $"低级 {CultivationSystem.ExpToNext(ArtTier.Low, 0):F0} < 高阶 {CultivationSystem.ExpToNext(ArtTier.High, 0):F0}");
+
+            var s = new CultivationState("book_sword");
+            CultivationSystem.GainExp(s, 100f, 9); // 天宫经验 2.5 倍 = 250
+            Check("经验按地图等级加成", Mathf.Approximately(s.Exp, 250f), $"基础100→实际 {s.Exp:F0}");
+            int up = CultivationSystem.TryLevelUp(s, ArtTier.Low);
+            // 低阶 0→1 需 100，1→2 需 150，250 经验恰好连升两级，余额清零
+            Check("升级消费经验并连升", up == 2 && s.Level == 2 && s.Exp < 1f,
+                $"升 {up} 级，当前 {s.Level} 层，余 {s.Exp:F0}");
+
+            var low = new CultivationState("book_sword") { Level = 6 };
+            var mid = new CultivationState("book_staff") { Level = 5 };
+            var preserved = CultivationSystem.SettleDeath(new[] { low, mid });
+            Check("6层保留5层不留", preserved.Count == 1 && preserved[0] == "book_sword",
+                $"保留 {string.Join(",", preserved)}");
+
+            var carried = new List<string> { "a", "b", "c" };
+            Check("携带上限=3", !CultivationSystem.CanCarry(carried, "d") && CultivationSystem.CanCarry(carried, "a"),
+                "第三本后拒绝新功法，已带的允许重复选取");
+
+            var maxed = new CultivationState("book_sword") { Level = 9 };
+            CultivationSystem.GainExp(maxed, 1000f, 9);
+            Check("满级不再获得经验", Mathf.Approximately(maxed.Exp, 0f), $"满级经验 {maxed.Exp:F0}");
+        }
+
+        private static void TestCultivationMultiplier()
+        {
+            float m0 = CultivationSystem.TotalMultiplier(0);
+            float m3 = CultivationSystem.TotalMultiplier(3);
+            float m6 = CultivationSystem.TotalMultiplier(6);
+            float m9 = CultivationSystem.TotalMultiplier(9);
+            Check("0层倍率=1不影响基础", Mathf.Approximately(m0, 1f), $"0 层 ×{m0:F2}");
+            Check("层数倍率单调递增", m0 < m3 && m3 < m6 && m6 < m9,
+                $"0={m0:F2} 3={m3:F2} 6={m6:F2} 9={m9:F2}");
+            Check("强化节点有额外加成", m3 > 1.15f && m6 > 1.30f && m9 > 1.45f,
+                "3/6/9 层在每层+5%之上有节点加成");
+            Check("满级倍率不超 2", m9 < 2f, $"9 层 ×{m9:F2}");
+
+            var sword = GameDatabase.Weapons["sword"];
+            var slash = GameDatabase.Moves["slashi"];
+            var minds = new[] { GameDatabase.Minds["power"], GameDatabase.Minds["focus"] };
+            var lv0 = DamageDensity.EvaluateMultiplier(sword, slash, minds, m0);
+            var lv9 = DamageDensity.EvaluateMultiplier(sword, slash, minds, m9);
+            Check("功法层数放大伤害", lv9.EffectiveDamage > lv0.EffectiveDamage * 1.5f,
+                $"0层 {lv0.EffectiveDamage:F1} → 9层 {lv9.EffectiveDamage:F1}");
+        }
+
+        private static void TestDefaultModeAcceptance()
+        {
+            // v0.8 起 GameBootstrap 默认走倍率模式，这里验证核心验收标准未被破坏
+            var sword = GameDatabase.Weapons["sword"];
+            var slash = GameDatabase.Moves["slashi"];
+            var pierce = GameDatabase.Moves["pierce"];
+            var minds = new[] { GameDatabase.Minds["power"], GameDatabase.Minds["focus"] };
+
+            var slashR = DamageDensity.EvaluateMultiplier(sword, slash, minds, 1f);
+            Check("倍率默认横斩破土", DamageDensity.CanBreak(slashR, DestructibleTerrain.SoilHardness),
+                $"劲压 {slashR.Density:F1} vs 土 {DestructibleTerrain.SoilHardness}");
+            Check("倍率默认横斩不破金铁", !DamageDensity.CanBreak(slashR, DestructibleTerrain.MetalHardness),
+                $"劲压 {slashR.Density:F1} vs 金铁 {DestructibleTerrain.MetalHardness}");
+
+            var pierceR = DamageDensity.EvaluateMultiplier(sword, pierce, minds, 1f);
+            Check("倍率默认刺击破金铁", DamageDensity.CanBreak(pierceR, DestructibleTerrain.MetalHardness),
+                $"劲压 {pierceR.Density:F1} vs 金铁 {DestructibleTerrain.MetalHardness}");
+        }
+
+        private static void TestDatabaseIntegrity()
+        {
+            bool allValid = true;
+            string detail = "";
+            foreach (var kv in GameDatabase.ArtBooks)
+            {
+                var book = kv.Value;
+                bool movesOk = book.MoveIds.TrueForAll(id => GameDatabase.Moves.ContainsKey(id));
+                bool mindsOk = book.MindIds.TrueForAll(id => GameDatabase.Minds.ContainsKey(id));
+                bool slotOk = book.SlotCount == 4;
+                if (!movesOk || !mindsOk || !slotOk)
+                {
+                    allValid = false;
+                    detail += $"{book.Id}(槽{book.SlotCount}/招{book.MoveIds.Count}/心{book.MindIds.Count}) ";
+                }
+            }
+            Check("所有功法引用有效", allValid, allValid ? "5 本功法均无悬挂引用" : detail);
+
+            var swordBook = GameDatabase.ArtBooks["book_sword"];
+            var staffBook = GameDatabase.ArtBooks["book_staff"];
+            Check("剑诀只含剑系和泛用招式",
+                swordBook.MoveIds.TrueForAll(id => GameDatabase.Moves[id].Fits(WeaponCategory.Sword)),
+                "剑诀招式都能配剑");
+            Check("长柄诀只含长柄和泛用招式",
+                staffBook.MoveIds.TrueForAll(id => GameDatabase.Moves[id].Fits(WeaponCategory.Staff)),
+                "长柄诀招式都能配棍棒");
+
+            bool categoryOk = true;
+            string badBook = "";
+            foreach (var kv in GameDatabase.ArtBooks)
+            {
+                var b = kv.Value;
+                if (!b.MoveIds.TrueForAll(id => GameDatabase.Moves[id].Fits(b.Category)))
+                {
+                    categoryOk = false;
+                    badBook += b.Id + " ";
+                }
+            }
+            Check("全部功法招式不越类别", categoryOk,
+                categoryOk ? "5 本功法招式都匹配自身类别" : "越界: " + badBook);
+        }
+    }
+}

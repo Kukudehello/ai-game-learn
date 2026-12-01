@@ -1,0 +1,414 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+using Xiangxia.Greybox;
+
+// 灰盒入口 v0.10：程序化场景与 HUD，不依赖外部素材。
+// v0.7：修复闪避/身法位移区分。
+// v0.8：倍率模式切成默认；功法层数接进玩法循环（经验/升级/强化/死亡保留）。
+// v0.9：功法成长独立一行；功法池扩到 5 本，保留/解锁可见。
+// v0.10：切功法自动切对应武器；删掉重复的旧「功法层数」HUD 行。
+
+namespace Xiangxia.Greybox
+{
+    public class GameBootstrap : MonoBehaviour
+    {
+        private DestructibleTerrain _terrain;
+        private MetaProgression _meta;
+        private PlayerController _player;
+        private readonly List<string> _carriedBooks = new List<string>();
+        private readonly Dictionary<string, CultivationState> _cultivation = new Dictionary<string, CultivationState>();
+        private int _bookIndex;
+        private string _artId = "art_cloud";
+
+        private string _weaponId = "sword";
+        private string _moveId = "slashi";
+        private int _deaths;
+        private int _lastBroken;
+        private string _lastResult = "";
+        private string _cultivationFeedback = ""; // 功法成长独立一行，不被攻击结果覆盖
+        private int _seenDodgeEventId;
+        private const int MapLevel = 1;        // 灰盒出生地村 = 1 级
+        private const float ExpPerAttack = 20f; // 每次成功攻击给当前功法的基础经验
+
+        private Text _hudText;
+        private int _seed = 42;
+
+        void Start()
+        {
+            Random.InitState(_seed);
+            _meta = new MetaProgression();
+            RefreshCarriedBooks();
+            BuildCamera();
+            BuildHud();
+            StartRun();
+        }
+
+        // 携带功法来自解锁池，最多 3 本（策划书 v0.4：同时最多带 3 本）
+        private void RefreshCarriedBooks()
+        {
+            _carriedBooks.Clear();
+            foreach (var id in _meta.Offer)
+            {
+                if (_carriedBooks.Count >= CultivationSystem.CarryLimit) break;
+                _carriedBooks.Add(id);
+            }
+            if (_carriedBooks.Count == 0) _carriedBooks.Add("book_sword");
+        }
+
+        // 新局层数归零（策划书：死亡时当前局功法层数归零）
+        private void ResetCultivation()
+        {
+            _cultivation.Clear();
+            foreach (var id in _carriedBooks)
+                _cultivation[id] = new CultivationState(id);
+        }
+
+        private void BuildCamera()
+        {
+            var cam = Camera.main;
+            if (cam == null)
+            {
+                var go = new GameObject("Main Camera");
+                go.tag = "MainCamera";
+                cam = go.AddComponent<Camera>();
+            }
+            cam.orthographic = true;
+            cam.orthographicSize = 6f;
+            cam.transform.position = new Vector3(8f, 3f, -10f);
+            cam.backgroundColor = new Color(0.08f, 0.09f, 0.12f);
+            cam.clearFlags = CameraClearFlags.SolidColor;
+        }
+
+        private void BuildHud()
+        {
+            var canvasGo = new GameObject("HUD Canvas");
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvasGo.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+
+            var textGo = new GameObject("HUD Text");
+            textGo.transform.SetParent(canvasGo.transform, false);
+            _hudText = textGo.AddComponent<Text>();
+            _hudText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (_hudText.font == null)
+                _hudText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            _hudText.fontSize = 13;
+            _hudText.color = Color.white;
+            _hudText.alignment = TextAnchor.UpperLeft;
+            var rect = _hudText.rectTransform;
+            rect.anchorMin = new Vector2(0f, 1f);
+            rect.anchorMax = new Vector2(1f, 1f);
+            rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(12f, -12f);
+            rect.sizeDelta = new Vector2(-24f, 620f);
+        }
+
+        private void StartRun()
+        {
+            if (_terrain != null) Destroy(_terrain.gameObject);
+            if (_player != null) Destroy(_player.gameObject);
+            ResetCultivation();
+
+            var terrainGo = new GameObject("Terrain");
+            terrainGo.transform.SetParent(transform, false);
+            _terrain = terrainGo.AddComponent<DestructibleTerrain>();
+            _terrain.Generate(16, 6);
+
+            var playerGo = new GameObject("Player");
+            playerGo.transform.SetParent(transform, false);
+            playerGo.transform.position = new Vector3(2f, 3f, -1f);
+            _player = playerGo.AddComponent<PlayerController>();
+            _seenDodgeEventId = _player.DodgeEventId;
+            ApplyArtBonus();
+
+            if (_bookIndex >= _carriedBooks.Count) _bookIndex = 0;
+            string bookId = _carriedBooks[_bookIndex];
+            var book = GameDatabase.ArtBooks[bookId];
+            // 新局/复活后按第一本携带功法配武器，避免出现"长柄诀 + 青锋剑"的别扭组合。
+            string preferredWeapon = GameDatabase.PreferredWeaponIdForBook(bookId);
+            if (!string.IsNullOrEmpty(preferredWeapon)) _weaponId = preferredWeapon;
+            if (book.MoveIds.Count > 0) _moveId = book.MoveIds[0];
+            ValidateMove();
+
+            _lastResult = "新一局开始。携带功法层数已归零。F 键可注入经验验证升级。";
+            RefreshCultivationFeedback();
+        }
+
+        // 身法心法加成注入玩家控制器
+        private void ApplyArtBonus()
+        {
+            var art = GameDatabase.MovementArts[_artId];
+            var minds = new List<MindDef>();
+            foreach (var id in art.MindIds)
+                if (GameDatabase.Minds.TryGetValue(id, out var m)) minds.Add(m);
+            _player.CurrentArtBonus = art.TotalDistanceBonus(minds);
+        }
+
+        void Update()
+        {
+            if (Input.GetKeyDown(KeyCode.Alpha1)) SelectWeapon("sword");
+            if (Input.GetKeyDown(KeyCode.Alpha2)) SelectWeapon("staff");
+            if (Input.GetKeyDown(KeyCode.Alpha3)) SelectWeapon("club");
+
+            if (Input.GetKeyDown(KeyCode.Q)) SelectMoveSlot(0);
+            if (Input.GetKeyDown(KeyCode.W)) SelectMoveSlot(1);
+            if (Input.GetKeyDown(KeyCode.E)) SelectMoveSlot(2);
+            if (Input.GetKeyDown(KeyCode.R)) SelectMoveSlot(3);
+
+            if (Input.GetKeyDown(KeyCode.Tab)) SwitchBook();
+            if (Input.GetKeyDown(KeyCode.F)) DebugAddExp();
+            if (Input.GetKeyDown(KeyCode.G)) DebugFillToPreserve();
+            if (Input.GetKeyDown(KeyCode.H)) DebugUnlockNext();
+
+            if (Input.GetKeyDown(KeyCode.Space)) Attack();
+            if (Input.GetKeyDown(KeyCode.Backspace)) DieAndRespawn();
+
+            // 只在闪避发生的那一帧更新结果，避免每帧刷屏
+            if (_player != null && _player.DodgeEventId != _seenDodgeEventId)
+            {
+                _seenDodgeEventId = _player.DodgeEventId;
+                _lastResult = _player.LastDodgeWasArt
+                    ? $"身法触发（方向键+Shift）：位移 {_player.LastDodgeDistance:F1} 格 = 基础 {_player.DodgeDistance:F1} + 心法 {_player.CurrentArtBonus:F1}"
+                    : $"普通闪避（Shift）：位移 {_player.LastDodgeDistance:F1} 格；方向键+Shift 可触发身法";
+            }
+
+            UpdateHud();
+        }
+
+        private CultivationState CurrentCultivation()
+        {
+            if (_carriedBooks.Count == 0 || _bookIndex < 0 || _bookIndex >= _carriedBooks.Count) return null;
+            string id = _carriedBooks[_bookIndex];
+            return _cultivation.TryGetValue(id, out var s) ? s : null;
+        }
+
+        private void SelectWeapon(string id)
+        {
+            _weaponId = id;
+            ValidateMove();
+            _lastResult = "切换武器：" + GameDatabase.Weapons[id].Name;
+        }
+
+        private void SwitchBook()
+        {
+            if (_carriedBooks.Count == 0) return;
+            _bookIndex = (_bookIndex + 1) % _carriedBooks.Count;
+            string bookId = _carriedBooks[_bookIndex];
+            var book = GameDatabase.ArtBooks[bookId];
+            if (book.MoveIds.Count > 0) _moveId = book.MoveIds[0];
+
+            // 切功法自动切到类别匹配的武器；拳诀暂无对应武器，保留当前武器并用泛用招式。
+            string preferredWeapon = GameDatabase.PreferredWeaponIdForBook(bookId);
+            string weaponNote;
+            if (string.IsNullOrEmpty(preferredWeapon))
+            {
+                weaponNote = "灰盒暂无对应武器，保留当前武器";
+            }
+            else
+            {
+                _weaponId = preferredWeapon;
+                weaponNote = "自动切武器：" + GameDatabase.Weapons[preferredWeapon].Name;
+            }
+
+            var move = GameDatabase.Moves[_moveId];
+            bool fits = move.Fits(GameDatabase.Weapons[_weaponId].Category);
+            ValidateMove();
+            string fitNote = fits ? "" : " | 注意：当前武器类别不匹配";
+            _lastResult = $"切换功法秘籍：{book.Name} | {weaponNote}{fitNote}";
+            RefreshCultivationFeedback();
+        }
+
+        private void SelectMoveSlot(int index)
+        {
+            var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
+            if (index < 0 || index >= book.MoveIds.Count)
+            {
+                _lastResult = "该槽位为空";
+                return;
+            }
+            _moveId = book.MoveIds[index];
+            ValidateMove();
+            _lastResult = "选择槽位 " + (index + 1) + "：" + GameDatabase.Moves[_moveId].Name;
+        }
+
+        private void ValidateMove()
+        {
+            var move = GameDatabase.Moves[_moveId];
+            var weapon = GameDatabase.Weapons[_weaponId];
+            if (!move.Fits(weapon.Category))
+                _lastResult = "类别不匹配：" + move.Name + " 不能配 " + weapon.Name;
+        }
+
+        private void Attack()
+        {
+            var weapon = GameDatabase.Weapons[_weaponId];
+            var move = GameDatabase.Moves[_moveId];
+            var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
+
+            if (!move.Fits(weapon.Category))
+            {
+                _lastResult = "释放失败：类别不匹配";
+                return;
+            }
+
+            var minds = new List<MindDef>();
+            foreach (var id in book.MindIds)
+                if (GameDatabase.Minds.TryGetValue(id, out var m)) minds.Add(m);
+
+            // 倍率模式（v0.8 起为默认）：武器给基础，招式/心法/功法层数只给倍率
+            var state = CurrentCultivation();
+
+            // 攻击给当前功法加经验并自动升级（先结算成长，再用新层数算本次伤害，避免显示旧倍率）
+            string levelInfo = "";
+            if (state != null)
+            {
+                int before = state.Level;
+                CultivationSystem.GainExp(state, ExpPerAttack, MapLevel);
+                int ups = CultivationSystem.TryLevelUp(state, book.Tier);
+                if (ups > 0)
+                {
+                    string strong = CultivationSystem.HasStrengthen(state.Level) ? "【强化节点】" : "";
+                    levelInfo = $" | 修炼 {before}→{state.Level} 层{strong}";
+                }
+            }
+
+            float levelMult = state != null ? CultivationSystem.TotalMultiplier(state.Level) : 1f;
+            var density = DamageDensity.EvaluateMultiplier(weapon, move, minds.ToArray(), levelMult);
+
+            int cx = _player.GridX + 2;
+            int cy = _player.GridY;
+            _lastBroken = _terrain.TryBreak(cx, cy, density, move.Shape);
+            bool soilBreak = DamageDensity.CanBreak(density, DestructibleTerrain.SoilHardness);
+            bool metalBreak = DamageDensity.CanBreak(density, DestructibleTerrain.MetalHardness);
+
+            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken}{levelInfo}";
+            RefreshCultivationFeedback();
+        }
+
+        private void DieAndRespawn()
+        {
+            _deaths++;
+            var preserved = CultivationSystem.SettleDeath(_cultivation.Values);
+
+            // 记录保留前的解锁池，才能显示"新解锁了哪本"
+            int unlockedBefore = _meta.Unlocked.Count;
+            var newlyUnlocked = new List<string>();
+            foreach (var id in preserved)
+            {
+                if (!_meta.IsUnlocked(id))
+                {
+                    newlyUnlocked.Add(id);
+                    _meta.Unlock(id);
+                }
+            }
+            string preservedNames = preserved.Count > 0
+                ? string.Join(", ", preserved.ConvertAll(id => GameDatabase.ArtBooks[id].Name))
+                : "无";
+            string newNames = newlyUnlocked.Count > 0
+                ? string.Join(", ", newlyUnlocked.ConvertAll(id => GameDatabase.ArtBooks[id].Name))
+                : "无（保留的功法此前已解锁）";
+
+            Random.InitState(_seed + _deaths);
+            _meta.RollOffer();
+            RefreshCarriedBooks();
+            _bookIndex = 0;
+            StartRun();
+            _lastResult = $"死亡 {_deaths} 次 | 达6层保留: {preservedNames} | 新解锁: {newNames} | 解锁池 {unlockedBefore}→{_meta.Unlocked.Count} 本";
+        }
+
+        // 灰盒调试键：给当前功法注入经验，快速验证升级链路
+        private void DebugAddExp()
+        {
+            var state = CurrentCultivation();
+            if (state == null) return;
+            var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
+            int before = state.Level;
+            CultivationSystem.GainExp(state, 500f, MapLevel);
+            int ups = CultivationSystem.TryLevelUp(state, book.Tier);
+            RefreshCultivationFeedback();
+            _lastResult = $"[调试] {book.Name} 注入 500 经验：{before}→{state.Level} 层（升 {ups} 级）倍率×{CultivationSystem.TotalMultiplier(state.Level):F2}";
+        }
+
+        // 灰盒调试键：直接把当前功法设为保留线 6 层，验证死亡保留
+        private void DebugFillToPreserve()
+        {
+            var state = CurrentCultivation();
+            if (state == null) return;
+            state.Level = CultivationSystem.PreserveLevel;
+            state.Exp = 0f;
+            RefreshCultivationFeedback();
+            _lastResult = $"[调试] {GameDatabase.ArtBooks[_carriedBooks[_bookIndex]].Name} 设为 6 层，按 Backspace 死亡可验证保留";
+        }
+
+        // 灰盒调试键：解锁下一本未解锁功法，补足池子让"保留→新解锁"可见
+        private void DebugUnlockNext()
+        {
+            foreach (var kv in GameDatabase.ArtBooks)
+            {
+                if (_meta.IsUnlocked(kv.Key)) continue;
+                _meta.Unlock(kv.Key);
+                _lastResult = $"[调试] 解锁新功法 {kv.Value.Name}，已进解锁池，下次死亡重生可能抽到";
+                return;
+            }
+            _lastResult = "[调试] 所有功法都已解锁";
+        }
+
+        // 功法成长独立成一行：每次攻击都刷新，明确显示经验增量、下一层所需、强化节点
+        private void RefreshCultivationFeedback()
+        {
+            var state = CurrentCultivation();
+            if (state == null)
+            {
+                _cultivationFeedback = "功法成长: -";
+                return;
+            }
+            var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
+            float need = CultivationSystem.ExpToNext(book.Tier, state.Level);
+            string needText = state.Level >= CultivationSystem.MaxLevel
+                ? "已满级"
+                : $"下一层需 {need:F0}，当前 {state.Exp:F0}";
+            string nodeText = CultivationSystem.HasStrengthen(state.Level) ? " ★当前处强化节点" : "";
+            string preserveText = state.Level >= CultivationSystem.PreserveLevel ? " ★死亡可保留" : "";
+            _cultivationFeedback = $"功法成长: {book.Name} {state.Level}/{CultivationSystem.MaxLevel} 层 | {needText} | 倍率×{CultivationSystem.TotalMultiplier(state.Level):F2}{nodeText}{preserveText}";
+        }
+
+        private void UpdateHud()
+        {
+            if (_hudText == null) return;
+            var weapon = GameDatabase.Weapons[_weaponId];
+            var move = GameDatabase.Moves[_moveId];
+            var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
+            var art = GameDatabase.MovementArts[_artId];
+            string mindNames = string.Join(", ", book.MindIds.ConvertAll(id => GameDatabase.Minds[id].Name));
+            string artMindNames = string.Join(", ", art.MindIds.ConvertAll(id => GameDatabase.Minds[id].Name));
+
+            _hudText.text =
+                "仙侠横板 roguelite 灰盒 v0.10（倍率模式）\n" +
+                "==============================\n" +
+                $"武器: {weapon.Name} | 功法: {book.Name}\n" +
+                $"招式: {move.Name} ({move.Shape}) 心法: {mindNames}\n" +
+                $"身法: {art.Name} 心法: {artMindNames} 位移+{_player.CurrentArtBonus:F1}\n" +
+                _cultivationFeedback + "\n" +
+                $"位置: ({_player.GridX},{_player.GridY}) 死亡: {_deaths} 碎块: {_lastBroken} 解锁池: {_meta.Unlocked.Count}\n\n" +
+                "操作:\n" +
+                "  ← → / A D   移动\n" +
+                "  ↑           跳跃\n" +
+                $"  Shift       闪避 {_player.DodgeDistance:F0} 格\n" +
+                $"  方向键+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, true):F0} 格\n" +
+                "  1 / 2 / 3   切剑 / 棍 / 棒\n" +
+                "  Q W E R     切 4 个招式槽\n" +
+                "  Tab         切功法（自动切对应武器）\n" +
+                "  空格        释放（给功法加经验）\n" +
+                "  F           调试：注入 500 经验\n" +
+                "  G           调试：设为 6 层\n" +
+                "  H           调试：解锁下一本功法\n" +
+                "  Backspace   死亡重开\n\n" +
+                "验证要点:\n" +
+                "  空格后看「功法成长」行的经验/层数\n" +
+                "  G 设 6 层 + H 解锁新功法再死亡\n" +
+                "  → 新解锁功法进池，供选可能抽到\n\n" +
+                $"结果: {_lastResult}\n";
+        }
+    }
+}
