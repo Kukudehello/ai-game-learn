@@ -86,6 +86,33 @@ namespace Xiangxia.Greybox.Editor
                 Capture(boot, "06_玩家特写");
             }
 
+            // 背景物件：初始布局（树/房屋/墙），相机对准房屋区域。
+            var propPlayer = UnityEngine.Object.FindObjectOfType<PlayerController>();
+            if (cam != null && propPlayer != null)
+            {
+                cam.orthographicSize = 6f;
+                cam.transform.position = new Vector3(16f, 4f, -10f);
+                propPlayer.transform.position = new Vector3(15f, ParticleTerrain.StandingY, -1f);
+                WakeProps();
+                Update(boot);
+                Capture(boot, "07_背景物件初始");
+            }
+
+            // 背景物件：玄铁棒 + 爆劲（密度 14×2/1=28）轰倒房屋，墙体按 0.08/0.16 秒依次轰飞。
+            Invoke(boot, "SelectWeapon", "club");
+            SetField(boot, "_moveId", "burst");
+            Invoke(boot, "ValidateMove");
+            Invoke(boot, "Attack");
+            var props = Field(boot, "_props");
+            if (props != null)
+            {
+                Invoke(props, "Step", 0.1f);
+                Invoke(props, "Step", 0.1f);
+            }
+            WakeProps();
+            Update(boot);
+            Capture(boot, "08_房屋轰倒墙体联动");
+
             Debug.Log("SHOTS 完成：" + _dir);
         }
 
@@ -94,6 +121,13 @@ namespace Xiangxia.Greybox.Editor
         {
             foreach (var pl in UnityEngine.Object.FindObjectsOfType<PlayerController>())
                 Invoke(pl, "Awake");
+        }
+
+        // 编辑器不跑 Play 模式，BackgroundPropView.Update 不会自动执行；状态改完手动刷一次。
+        private static void WakeProps()
+        {
+            foreach (var view in UnityEngine.Object.FindObjectsOfType<BackgroundPropView>())
+                Invoke(view, "Update");
         }
 
         // 把金铁格的韧性/凹陷/实际颜色打进日志，避免只靠肉眼看截图判断配色。

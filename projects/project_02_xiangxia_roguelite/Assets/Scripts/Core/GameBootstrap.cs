@@ -22,6 +22,7 @@ namespace Xiangxia.Greybox
     public class GameBootstrap : MonoBehaviour
     {
         private ParticleTerrain _particleTerrain;   // 粒子物理地形：唯一在用的地形
+        private BackgroundProps.PropField _props;   // 背景物件：纯视觉不参与碰撞
         private float _gravityTimer;
         private MetaProgression _meta;
         private PlayerController _player;
@@ -43,6 +44,7 @@ namespace Xiangxia.Greybox
         private string _lastCombat = "";          // 命中/击杀/剩余敌，独立一行
         private string _cultivationFeedback = ""; // 功法成长独立一行，不被攻击结果覆盖
         private string _runStatus = "";            // 清场/通关独立一行，不被攻击结果覆盖
+        private string _propStateLine = "";        // 背景物件当前状态，独立于攻击瞬间事件行
         private int _seenDodgeEventId;
         private int _levelIndex = 0;           // 当前关卡索引，村=0
         private int _mapLevel = 1;             // 当前关卡等级（经验系数用）
@@ -195,11 +197,48 @@ namespace Xiangxia.Greybox
             RefreshCultivationFeedback();
         }
 
+        // 背景物件布局：树/房屋/墙，纯视觉。房屋带两堵联动墙，倒下时墙跟着轰飞。
+        private void BuildProps()
+        {
+            if (_props != null)
+            {
+                foreach (var view in FindObjectsOfType<BackgroundPropView>())
+                {
+                    if (Application.isPlaying) Destroy(view.gameObject);
+                    else DestroyImmediate(view.gameObject); // 编辑器截图：Destroy 延迟会留下旧物件，造成假象
+                }
+                var oldHost = transform.Find("BackgroundProps");
+                if (oldHost != null)
+                {
+                    if (Application.isPlaying) Destroy(oldHost.gameObject);
+                    else DestroyImmediate(oldHost.gameObject);
+                }
+            }
+            _props = new BackgroundProps.PropField();
+            float y = ParticleTerrain.StandingY;
+            _props.Add(new BackgroundProps.PropDef("tree_1", PropKind.Tree, 8f, y, 6f));
+            _props.Add(new BackgroundProps.PropDef("tree_2", PropKind.Tree, 24f, y, 6f));
+            _props.Add(new BackgroundProps.PropDef("house_1", PropKind.House, 16f, y, 10f));
+            _props.Add(new BackgroundProps.PropDef("wall_1", PropKind.Wall, 17f, y, 4f, "house_1"));
+            _props.Add(new BackgroundProps.PropDef("wall_2", PropKind.Wall, 18f, y, 4f, "house_1"));
+
+            var host = new GameObject("BackgroundProps");
+            host.transform.SetParent(transform, false);
+            foreach (var def in _props.Defs)
+            {
+                var go = new GameObject(def.Id);
+                go.transform.SetParent(host.transform, false);
+                var view = go.AddComponent<BackgroundPropView>();
+                view.Build(def, _props.Get(def.Id));
+            }
+        }
+
         // 重建地形与玩家（不放敌人）。开局与三选一阶段共用，选择阶段画面不空但无敌人。
         private void BuildWorld()
         {
             if (_particleTerrain != null) Destroy(_particleTerrain.gameObject);
             if (_player != null) Destroy(_player.gameObject);
+            foreach (var view in FindObjectsOfType<BackgroundPropView>()) Destroy(view.gameObject);
 
             var terrainGo = new GameObject("ParticleTerrain");
             terrainGo.transform.SetParent(transform, false);
@@ -214,6 +253,7 @@ namespace Xiangxia.Greybox
             _player.GroundY = ParticleTerrain.StandingY;
             _seenDodgeEventId = _player.DodgeEventId;
             ApplyArtBonus();
+            BuildProps();
         }
 
         // 三选一阶段（重生/新开局）：从解锁池抽最多 3 本，按 1/2/3 选一本替换全部携带。
@@ -349,6 +389,9 @@ namespace Xiangxia.Greybox
                 if (_player != null && !_player.IsDodging)
                     _player.RefreshGroundSupport(_particleTerrain.StandingYAt(_player.GridX));
             }
+
+            if (_props != null) _props.Step(Time.deltaTime);
+            RefreshPropStateLine();
 
             if (_notice != null && Time.time >= _noticeUntil) _notice = null;
 
@@ -583,6 +626,20 @@ namespace Xiangxia.Greybox
             bool soilBreak = density.Density >= ParticleSandbox.Particle.Soil().Toughness;
             bool metalBreak = density.Density >= ParticleSandbox.Particle.Metal().Toughness;
 
+            // 背景物件：按角色位置与招式覆盖_radius 判定波及，纯视觉反馈。
+            string propInfo = "";
+            if (_props != null)
+            {
+                var propEvents = _props.ApplyImpact(_player.transform.position.x,
+                    _player.transform.position.y, density.Density, reachCells);
+                if (propEvents.Count > 0)
+                {
+                    var names = new List<string>();
+                    foreach (var ev in propEvents) names.Add(ev.Id + ":" + ev.State);
+                    propInfo = " | 背景 " + string.Join(", ", names);
+                }
+            }
+
             // 命中判定从玩家实际位置起算（敌人会贴近到 1 格内），reach 用招式面积。
             // 地形破坏仍用前方格 cx，两者分开，避免贴脸敌人漏判。
             float ax = _player.transform.position.x;
@@ -613,7 +670,7 @@ namespace Xiangxia.Greybox
             }
 
             // 信息分层：破坏/伤害留在结果行，命中与击杀单独一行，避免一行塞满看不过来。
-            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken} 硬化 {_lastHardened} 凹陷 {_lastDents}{levelInfo}";
+            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken} 硬化 {_lastHardened} 凹陷 {_lastDents}{propInfo}{levelInfo}";
             _lastCombat = enemyHits > 0
                 ? $"命中 {enemyHits} 敌 杀 {enemyKills} 得经验 {killExp:F0} | 剩余敌 {AliveEnemies()}"
                 : $"未命中敌人 | 剩余敌 {AliveEnemies()}";
@@ -793,8 +850,22 @@ namespace Xiangxia.Greybox
             _cultivationFeedback = $"功法成长: {book.Name} {state.Level}/{CultivationSystem.MaxLevel} 层 | {needText} | 倍率×{CultivationSystem.TotalMultiplier(state.Level):F2}{nodeText}{preserveText}";
         }
 
+        // 当前物件状态独立于攻击瞬间事件行；截图工具只调 UpdateHud，也走这里刷一次。
+        private void RefreshPropStateLine()
+        {
+            if (_props == null) { _propStateLine = ""; return; }
+            var propStates = new List<string>();
+            foreach (var def in _props.Defs)
+            {
+                var rt = _props.Get(def.Id);
+                if (rt != null && rt.State != PropState.Intact) propStates.Add(def.Id + ":" + rt.State);
+            }
+            _propStateLine = propStates.Count > 0 ? "背景状态 " + string.Join(", ", propStates) : "";
+        }
+
         private void UpdateHud()
         {
+            RefreshPropStateLine();
             if (_hudText == null) return;
             var weapon = GameDatabase.Weapons[_weaponId];
             var move = GameDatabase.Moves[_moveId];
@@ -808,7 +879,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.26（水平一格缺口 + 轨迹对齐）\n" +
+                "仙侠横板 roguelite 灰盒 v0.27（背景物件破坏 + 墙体联动）\n" +
                 "==============================\n" +
                 "地形: 粒子物理（表层可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +
@@ -823,6 +894,7 @@ namespace Xiangxia.Greybox
                 $"本局: {_runStatus}\n" +
                 (string.IsNullOrEmpty(_notice) ? "" : $"★ {_notice}\n") +
                 $"破坏: 碎块 {_lastBroken} | 硬化 {_lastHardened} | 凹陷 {_lastDents}\n" +
+                (string.IsNullOrEmpty(_propStateLine) ? "" : _propStateLine + "\n") +
                 "\n操作:\n" +
                 "  ← → / A D   移动（改变朝向）\n" +
                 "  ↑ / ↓       朝向上下（↑ 同时跳跃）\n" +

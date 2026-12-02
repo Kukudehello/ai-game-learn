@@ -917,6 +917,50 @@ namespace Xiangxia.Greybox.Editor
                 ParticleSandbox.DamageShape.Horizontal, DamageDensity.ReachCells(4f), 3.5f);
             Check("朝下攻击保留完整覆盖可挖洞", wideHit.Broken == DamageDensity.ReachCells(4f),
                 $"碎 {wideHit.Broken} 格");
+
+            // 背景物件：四档威力映射。
+            Check("物件威力：低于半档无反应",
+                BackgroundProps.PropDamage.Evaluate(2f, 10f) == PropState.Intact, "劲压2/耐久10");
+            Check("物件威力：半档到一档摇晃",
+                BackgroundProps.PropDamage.Evaluate(7f, 10f) == PropState.Shaking, "劲压7/耐久10");
+            Check("物件威力：一到两档轰倒",
+                BackgroundProps.PropDamage.Evaluate(15f, 10f) == PropState.Toppled, "劲压15/耐久10");
+            Check("物件威力：两档以上粉碎",
+                BackgroundProps.PropDamage.Evaluate(25f, 10f) == PropState.Shattered, "劲压25/耐久10");
+
+            // 物件场：波及判定 + 房屋联动墙体按顺序轰飞。
+            var field = new BackgroundProps.PropField();
+            field.Add(new BackgroundProps.PropDef("h", PropKind.House, 10f, 4f, 10f));
+            field.Add(new BackgroundProps.PropDef("w1", PropKind.Wall, 11f, 4f, 4f, "h"));
+            field.Add(new BackgroundProps.PropDef("w2", PropKind.Wall, 12f, 4f, 4f, "h"));
+            var ev = field.ApplyImpact(10f, 4f, 15f, 3f);
+            bool toppled = false;
+            foreach (var e in ev)
+                if (e.Id == "h" && e.State == PropState.Toppled) toppled = true;
+            Check("物件场：房屋轰倒", toppled, $"事件 {ev.Count} 条");
+            Check("物件场：联动墙不直接吃同一击", field.Get("w1").State == PropState.Shaking,
+                $"状态 {field.Get("w1").State}");
+            Check("物件场：两堵墙都排队", field.Get("w1").CascadeQueued && field.Get("w2").CascadeQueued,
+                $"延迟 {field.Get("w1").CascadeDelay:F2}/{field.Get("w2").CascadeDelay:F2}");
+            field.Step(0.1f);
+            Check("物件场：第一堵墙先轰飞", field.Get("w1").State == PropState.Launched,
+                $"状态 {field.Get("w1").State}");
+            Check("物件场：第二堵墙尚未轰飞", field.Get("w2").State == PropState.Shaking,
+                $"状态 {field.Get("w2").State}");
+            field.Step(0.1f);
+            Check("物件场：第二堵墙随后轰飞", field.Get("w2").State == PropState.Launched,
+                $"状态 {field.Get("w2").State}");
+            Check("物件场：墙体已消失不可再触发", field.Get("w1").IsGone, "Launched 视作消失");
+
+            // 摇晃计时结束后恢复完好。
+            var shakeField = new BackgroundProps.PropField();
+            shakeField.Add(new BackgroundProps.PropDef("t", PropKind.Tree, 5f, 4f, 10f));
+            shakeField.ApplyImpact(5f, 4f, 7f, 2f);
+            Check("物件场：摇晃中", shakeField.Get("t").State == PropState.Shaking,
+                $"状态 {shakeField.Get("t").State}");
+            shakeField.Step(0.5f);
+            Check("物件场：摇晃结束恢复完好", shakeField.Get("t").State == PropState.Intact,
+                $"状态 {shakeField.Get("t").State}");
         }
     }
 }
