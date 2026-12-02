@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.25（角色贴地 + 轨迹同层）===",
+                "=== 灰盒逻辑自测 v0.26（水平一格缺口 + 轨迹对齐角色）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -897,6 +897,26 @@ namespace Xiangxia.Greybox.Editor
                 $"底边 {boxBottom:F2}，地面顶 {groundTop:F2}");
             Check("站立高度低于地表整数线", standY < ParticleTerrain.GroundY,
                 $"中心 {standY:F2} < GroundY {ParticleTerrain.GroundY}");
+
+            // 水平攻击只开一格缺口：横斩 4 格招式缩放到 2，但水平方向地形只打 1 格。
+            var floor = new ParticleSandbox.ParticleGrid(20, 12);
+            for (int x = 0; x < 20; x++)
+                floor.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+                    ParticleSandbox.Particle.Soil);
+            int horizontalCells = 1;
+            var floorHit = floor.ApplyImpact(5,
+                ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+                ParticleSandbox.DamageShape.Horizontal, horizontalCells, 3.5f);
+            Check("水平攻击只开一格地板缺口", floorHit.Broken == 1, $"碎 {floorHit.Broken} 格");
+            var floorWide = new ParticleSandbox.ParticleGrid(20, 12);
+            for (int x = 0; x < 20; x++)
+                floorWide.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+                    ParticleSandbox.Particle.Soil);
+            var wideHit = floorWide.ApplyImpact(5,
+                ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+                ParticleSandbox.DamageShape.Horizontal, DamageDensity.ReachCells(4f), 3.5f);
+            Check("朝下攻击保留完整覆盖可挖洞", wideHit.Broken == DamageDensity.ReachCells(4f),
+                $"碎 {wideHit.Broken} 格");
         }
     }
 }

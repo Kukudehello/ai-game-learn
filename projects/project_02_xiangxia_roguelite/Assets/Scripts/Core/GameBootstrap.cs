@@ -522,8 +522,8 @@ namespace Xiangxia.Greybox
             if (_attackTrail == null || _player == null) return;
             int fx = _player.FacingX;
             int fy = _player.FacingY;
-            int startX = _player.GridX + (fx != 0 ? fx : 0);
-            int startY = _player.GridY;
+            float startX = _player.transform.position.x + (fx != 0 ? fx * 0.5f : 0f);
+            float startY = _player.transform.position.y + (fy > 0 ? 0.5f : 0f);
             int count = DamageDensity.ReachCells(GameDatabase.Moves[_moveId].CoverCells);
             _attackTrail.Show(startX, startY, fx, fy, count, GreyboxVisual.CharacterScale * 0.8f);
         }
@@ -571,8 +571,11 @@ namespace Xiangxia.Greybox
             int cy = impactCell.y;
             SpawnAttackTrail();
             int reachCells = DamageDensity.ReachCells(density.Area);
+            // 水平攻击只在脚下第一行开一格缺口，不按招式宽度削掉整片地板；
+            // 朝下/斜下攻击保留完整覆盖，用于挖洞让角色掉落。
+            int terrainCells = (_player.FacingY == 0) ? 1 : reachCells;
             var particleResult = _particleTerrain != null
-                ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, reachCells)
+                ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, terrainCells)
                 : new ParticleSandbox.ImpactResult();
             _lastBroken = particleResult.Broken;
             _lastHardened = particleResult.Hardened;
@@ -805,7 +808,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.25（角色贴地 + 轨迹同层）\n" +
+                "仙侠横板 roguelite 灰盒 v0.26（水平一格缺口 + 轨迹对齐）\n" +
                 "==============================\n" +
                 "地形: 粒子物理（表层可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +

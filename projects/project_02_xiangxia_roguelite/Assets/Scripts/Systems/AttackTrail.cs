@@ -41,8 +41,9 @@ namespace Xiangxia.Greybox
             }
         }
 
-        // 在 (cx,cy) 起沿方向铺 count 个小方块；只有调用者传来的格坐标，不做判定。
-        public void Show(int cx, int cy, int fx, int fy, int count, float cellScale)
+        // 从 (startX,startY) 起沿方向铺 count 个小方块；用浮点坐标对齐角色真实高度，
+        // 传整数格会让轨迹比角色中心高半格。只显示不参与判定。
+        public void Show(float startX, float startY, int fx, int fy, int count, float cellScale)
         {
             if (_cells[0] == null) Awake();
             _count = Mathf.Clamp(count, 1, MaxCells);
@@ -53,7 +54,7 @@ namespace Xiangxia.Greybox
                 var sr = _cells[i];
                 sr.enabled = active;
                 if (!active) continue;
-                sr.transform.position = new Vector3(cx + fx * i, cy + fy * i, -0.5f);
+                sr.transform.position = new Vector3(startX + fx * i, startY + fy * i, -0.5f);
                 sr.transform.localScale = Vector3.one * cellScale;
             }
         }
