@@ -45,6 +45,7 @@ namespace Xiangxia.Greybox
         {
             _sr = GetComponent<SpriteRenderer>();
             if (_sr == null) _sr = gameObject.AddComponent<SpriteRenderer>();
+            transform.localScale = Vector3.one * GreyboxVisual.CharacterScale;
             _sr.sprite = CreateSquareSprite();
             _sr.color = _baseColor;
             _sr.sortingOrder = 10;

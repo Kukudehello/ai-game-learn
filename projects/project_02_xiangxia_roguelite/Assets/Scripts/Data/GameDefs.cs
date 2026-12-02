@@ -14,6 +14,13 @@ namespace Xiangxia.Greybox
     public enum MindType { Universal, Exclusive, Conflicting }
     public enum MindSlot { Both, Book, Art } // 可装范围：通用两边/专用单边/互斥两边
 
+    // 灰盒视觉：角色相对地形格缩小，画面更接近 Noita / 死亡细胞的世界占比。
+    // 只影响 SpriteRenderer 缩放，不改变格子坐标、移动距离与命中判定。
+    public static class GreyboxVisual
+    {
+        public const float CharacterScale = 0.5f;
+    }
+
     [Serializable]
     public class WeaponDef
     {

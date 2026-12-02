@@ -20,7 +20,9 @@ namespace Xiangxia.Greybox
 {
     public class GameBootstrap : MonoBehaviour
     {
-        private DestructibleTerrain _terrain;
+        private DestructibleTerrain _terrain;       // 旧格子地形：保留作对照/自测，主玩法不再使用
+        private ParticleTerrain _particleTerrain;   // 粒子物理地形：当前主玩法使用
+        private float _gravityTimer;
         private MetaProgression _meta;
         private PlayerController _player;
         private readonly List<EnemyController> _enemies = new List<EnemyController>();
@@ -35,6 +37,8 @@ namespace Xiangxia.Greybox
         private string _moveId = "slashi";
         private int _deaths;
         private int _lastBroken;
+        private int _lastHardened;
+        private int _lastDents;
         private string _lastResult = "";
         private string _cultivationFeedback = ""; // 功法成长独立一行，不被攻击结果覆盖
         private string _runStatus = "";            // 清场/通关独立一行，不被攻击结果覆盖
@@ -97,7 +101,7 @@ namespace Xiangxia.Greybox
                 cam = go.AddComponent<Camera>();
             }
             cam.orthographic = true;
-            cam.orthographicSize = 6f;
+            cam.orthographicSize = 7.5f;
             cam.transform.position = new Vector3(8f, 3f, -10f);
             cam.backgroundColor = new Color(0.08f, 0.09f, 0.12f);
             cam.clearFlags = CameraClearFlags.SolidColor;
@@ -129,6 +133,7 @@ namespace Xiangxia.Greybox
 
         private void StartRun(bool resetCultivation = true)
         {
+            if (_particleTerrain != null) Destroy(_particleTerrain.gameObject);
             if (_terrain != null) Destroy(_terrain.gameObject);
             if (_player != null) Destroy(_player.gameObject);
             ClearEnemies();
@@ -139,10 +144,11 @@ namespace Xiangxia.Greybox
             if (_levelIndex >= LevelSystem.Count) _levelIndex = 0;
             _mapLevel = LevelSystem.Get(_levelIndex).Level;
 
-            var terrainGo = new GameObject("Terrain");
+            var terrainGo = new GameObject("ParticleTerrain");
             terrainGo.transform.SetParent(transform, false);
-            _terrain = terrainGo.AddComponent<DestructibleTerrain>();
-            _terrain.Generate(16, 6);
+            _particleTerrain = terrainGo.AddComponent<ParticleTerrain>();
+            _particleTerrain.Generate(16, 6);
+            _gravityTimer = 0f;
 
             var playerGo = new GameObject("Player");
             playerGo.transform.SetParent(transform, false);
@@ -247,6 +253,14 @@ namespace Xiangxia.Greybox
 
         void Update()
         {
+            // 粒子重力步进：16x6 小网格，0.12s 一帧足够看清碎屑下落，不会每帧刷纹理。
+            _gravityTimer -= Time.deltaTime;
+            if (_particleTerrain != null && _gravityTimer <= 0f)
+            {
+                _particleTerrain.StepGravity();
+                _gravityTimer = 0.12f;
+            }
+
             if (Input.GetKeyDown(KeyCode.Alpha1)) SelectWeapon("sword");
             if (Input.GetKeyDown(KeyCode.Alpha2)) SelectWeapon("staff");
             if (Input.GetKeyDown(KeyCode.Alpha3)) SelectWeapon("club");
@@ -419,9 +433,14 @@ namespace Xiangxia.Greybox
 
             int cx = _player.GridX + 2;
             int cy = _player.GridY;
-            _lastBroken = _terrain.TryBreak(cx, cy, density, move.Shape);
-            bool soilBreak = DamageDensity.CanBreak(density, DestructibleTerrain.SoilHardness);
-            bool metalBreak = DamageDensity.CanBreak(density, DestructibleTerrain.MetalHardness);
+            var particleResult = _particleTerrain != null
+                ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, Mathf.RoundToInt(density.Area))
+                : new ParticleSandbox.ImpactResult();
+            _lastBroken = particleResult.Broken;
+            _lastHardened = particleResult.Hardened;
+            _lastDents = particleResult.Dents;
+            bool soilBreak = density.Density >= ParticleSandbox.Particle.Soil().Toughness;
+            bool metalBreak = density.Density >= ParticleSandbox.Particle.Metal().Toughness;
 
             // 命中判定从玩家实际位置起算（敌人会贴近到 1 格内），reach 用招式面积。
             // 地形破坏仍用前方格 cx，两者分开，避免贴脸敌人漏判。
@@ -455,7 +474,7 @@ namespace Xiangxia.Greybox
             string combatInfo = enemyHits > 0
                 ? $" | 命中 {enemyHits} 敌 杀 {enemyKills} 得经验 {killExp:F0} | 剩余敌 {AliveEnemies()}"
                 : $" | 未命中敌人 | 剩余敌 {AliveEnemies()}";
-            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken}{levelInfo}{combatInfo}";
+            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken} 硬化 {_lastHardened} 凹陷 {_lastDents}{levelInfo}{combatInfo}";
             RefreshCultivationFeedback();
         }
 
@@ -592,8 +611,9 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             _hudText.text =
-                "仙侠横板 roguelite 灰盒 v0.17（倍率模式）\n" +
+                "仙侠横板 roguelite 灰盒 v0.18（倍率模式 + 粒子地形）\n" +
                 "==============================\n" +
+                "地形: 粒子物理（旧格子破坏保留作对照）\n" +
                 $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +
                 $"招式: {move.Name} ({move.Shape})\n" +
@@ -603,7 +623,7 @@ namespace Xiangxia.Greybox
                 $"库存光标: {cursorMind.Name} 持{_loadout.Owned(cursorMind.Id)}/可用{_loadout.Available(cursorMind.Id)} | 功法槽{_loadout.Book.Count}/4\n" +
                 _cultivationFeedback + "\n" +
                 $"本局: {_runStatus}\n" +
-                $"位置: ({_player.GridX},{_player.GridY}) 死亡: {_deaths} 碎块: {_lastBroken} 解锁池: {_meta.Unlocked.Count}\n\n" +
+                $"位置: ({_player.GridX},{_player.GridY}) 死亡: {_deaths} 碎块: {_lastBroken} 硬化: {_lastHardened} 凹陷: {_lastDents} 解锁池: {_meta.Unlocked.Count}\n\n" +
                 "操作:\n" +
                 "  ← → / A D   移动\n" +
                 "  ↑           跳跃\n" +

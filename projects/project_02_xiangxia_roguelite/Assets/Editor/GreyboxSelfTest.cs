@@ -44,10 +44,11 @@ namespace Xiangxia.Greybox.Editor
             TestCultivationMultiplier();
             TestDefaultModeAcceptance();
             TestDatabaseIntegrity();
+            TestParticleTerrain();
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.17 ===",
+                "=== 灰盒逻辑自测 v0.18 ===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -572,6 +573,50 @@ namespace Xiangxia.Greybox.Editor
             }
             Check("全部功法招式不越类别", categoryOk,
                 categoryOk ? "5 本功法招式都匹配自身类别" : "越界: " + badBook);
+        }
+
+        // v0.18：粒子物理并入主项目后的核心闭环与坐标映射。
+        private static void TestParticleTerrain()
+        {
+            var soil = new ParticleSandbox.ParticleGrid(10, 6);
+            soil.FillRow(3, ParticleSandbox.Particle.Soil);
+            var slashSoil = soil.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Horizontal, 4, 3.5f);
+            Check("粒子地形横斩破土", slashSoil.Broken == 4,
+                $"碎 {slashSoil.Broken} 格土");
+
+            var metal = new ParticleSandbox.ParticleGrid(10, 6);
+            metal.FillRow(3, ParticleSandbox.Particle.Metal);
+            var slashMetal = metal.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Horizontal, 4, 3.5f);
+            Check("粒子地形横斩不破金铁但硬化", slashMetal.Broken == 0 && slashMetal.Hardened == 4,
+                $"碎 {slashMetal.Broken}，硬化 {slashMetal.Hardened}");
+
+            var pierce = new ParticleSandbox.ParticleGrid(10, 6);
+            pierce.Set(3, 3, ParticleSandbox.Particle.Metal());
+            var pierceMetal = pierce.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Point, 1, 25.2f);
+            Check("粒子地形刺击破金铁", pierceMetal.Broken == 1,
+                $"碎 {pierceMetal.Broken} 格金铁");
+
+            for (int i = 0; i < 40; i++) metal.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Point, 1, 3.5f);
+            Check("粒子地形硬化有上限", Mathf.Approximately(metal.At(3, 3).Toughness, 20f),
+                $"韧性 {metal.At(3, 3).Toughness}");
+
+            var debris = new ParticleSandbox.ParticleGrid(10, 6);
+            debris.Set(3, 2, ParticleSandbox.Particle.Soil());
+            debris.ApplyImpact(3, 2, ParticleSandbox.DamageShape.Point, 1, 3.5f);
+            int moved = debris.StepGravity();
+            Check("粒子地形碎屑下落", moved > 0 && debris.At(3, 3) != null &&
+                debris.At(3, 3).Kind == ParticleSandbox.ParticleKind.Debris,
+                $"移动 {moved} 个，落到 y=3");
+
+            Check("世界 y 与粒子 y 双向映射", ParticleTerrain.WorldToGridY(3, 6) == 2 &&
+                ParticleTerrain.GridToWorldY(2, 6) == 3,
+                "world3→grid2，grid2→world3（height=6）");
+
+            var soilColor = ParticleTerrain.ColorFor(ParticleSandbox.Particle.Soil());
+            var debrisColor = ParticleTerrain.ColorFor(new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris));
+            var metalColor = ParticleTerrain.ColorFor(ParticleSandbox.Particle.Metal());
+            Check("粒子地形材质颜色可区分", soilColor.r != debrisColor.r && soilColor.r != metalColor.r,
+                $"土{soilColor.r} 屑{debrisColor.r} 金{metalColor.r}");
         }
     }
 }
