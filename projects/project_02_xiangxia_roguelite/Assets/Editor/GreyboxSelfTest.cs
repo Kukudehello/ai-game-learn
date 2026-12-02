@@ -45,10 +45,11 @@ namespace Xiangxia.Greybox.Editor
             TestDefaultModeAcceptance();
             TestDatabaseIntegrity();
             TestParticleTerrain();
+            TestParticlePerformance();
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.18 ===",
+                "=== 灰盒逻辑自测 v0.18（含粒子性能压测）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -617,6 +618,91 @@ namespace Xiangxia.Greybox.Editor
             var metalColor = ParticleTerrain.ColorFor(ParticleSandbox.Particle.Metal());
             Check("粒子地形材质颜色可区分", soilColor.r != debrisColor.r && soilColor.r != metalColor.r,
                 $"土{soilColor.r} 屑{debrisColor.r} 金{metalColor.r}");
+        }
+
+        // 粒子规模/性能压测：纯逻辑层，不建 Texture2D、不进渲染，避免把画面帧率问题混进来。
+        // 128×96 是「未来实战尺寸的假设」，当前灰盒实际网格仅 16×6；这里只测数量级与正确性。
+        private static int CountParticles(ParticleSandbox.ParticleGrid g)
+        {
+            int n = 0;
+            for (int y = 0; y < g.Height; y++)
+                for (int x = 0; x < g.Width; x++)
+                    if (g.At(x, y) != null) n++;
+            return n;
+        }
+
+        private static int CountKind(ParticleSandbox.ParticleGrid g, ParticleSandbox.ParticleKind kind)
+        {
+            int n = 0;
+            for (int y = 0; y < g.Height; y++)
+                for (int x = 0; x < g.Width; x++)
+                {
+                    var p = g.At(x, y);
+                    if (p != null && p.Kind == kind) n++;
+                }
+            return n;
+        }
+
+        private static void TestParticlePerformance()
+        {
+            // 1) 大网格步进耗时：棋盘格碎屑，遍历与移动都发生；先预热抵消 JIT。
+            const int pw = 128;
+            const int ph = 96;
+            var perf = new ParticleSandbox.ParticleGrid(pw, ph);
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++)
+                    if ((x + y) % 2 == 0)
+                        perf.Set(x, y, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris));
+            for (int i = 0; i < 5; i++) perf.StepGravity();
+
+            const int iterations = 100;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < iterations; i++) perf.StepGravity();
+            sw.Stop();
+            double avgMs = sw.Elapsed.TotalMilliseconds / iterations;
+            Results.Add($"[INFO] 大网格步进耗时 — {pw}×{ph}={pw * ph} 格，{iterations} 次平均 {avgMs:F3} ms/次（纯逻辑，批处理编辑器环境，非游戏帧率；当前实际网格仅 16×6）");
+            Check("大网格步进耗时在有界范围", avgMs >= 0 && avgMs < 100.0,
+                $"平均 {avgMs:F3} ms/次（上限 100ms 仅防性能灾难，非帧率目标）");
+
+            // 2) 粒子守恒：反复重力步进不凭空增减粒子。
+            var cons = new ParticleSandbox.ParticleGrid(64, 48);
+            for (int y = 0; y < 48; y++)
+                for (int x = 0; x < 64; x++)
+                {
+                    int m = (x + y) % 3;
+                    if (m == 0) cons.Set(x, y, ParticleSandbox.Particle.Soil());
+                    else if (m == 1) cons.Set(x, y, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris));
+                }
+            int before = CountParticles(cons);
+            for (int i = 0; i < 200; i++) cons.StepGravity();
+            int after = CountParticles(cons);
+            Check("粒子守恒：200 次重力步进不增减粒子", before == after,
+                $"粒子总数 {before}→{after}");
+
+            // 3) 长时间运行后趋于稳定：末次步进不再有粒子移动。
+            int lastMoved = cons.StepGravity();
+            Check("长时间运行后粒子场稳定", lastMoved == 0,
+                $"第 201 次步进移动 {lastMoved} 个");
+
+            // 4) 碎屑确实沉降到底部，未丢失到网格外。
+            int bottomDebris = 0;
+            for (int x = 0; x < cons.Width; x++)
+            {
+                var p = cons.At(x, cons.Height - 1);
+                if (p != null && p.Kind == ParticleSandbox.ParticleKind.Debris) bottomDebris++;
+            }
+            Check("碎屑沉降到底部且未丢失", bottomDebris > 0,
+                $"底行碎屑 {bottomDebris} 个，总数仍为 {CountParticles(cons)}");
+
+            // 5) 破碎守恒：固体被击碎只转为碎屑，不凭空产生或消失粒子。
+            var breakGrid = new ParticleSandbox.ParticleGrid(16, 8);
+            breakGrid.FillRow(4, ParticleSandbox.Particle.Soil);
+            int soilBefore = CountKind(breakGrid, ParticleSandbox.ParticleKind.Soil);
+            var br = breakGrid.ApplyImpact(8, 4, ParticleSandbox.DamageShape.Horizontal, 6, 3.5f);
+            int soilAfter = CountKind(breakGrid, ParticleSandbox.ParticleKind.Soil);
+            int debrisAfter = CountKind(breakGrid, ParticleSandbox.ParticleKind.Debris);
+            Check("破碎守恒：固体转碎屑数量相符", br.Broken == 6 && soilBefore - soilAfter == 6 && debrisAfter == 6,
+                $"碎 {br.Broken}，土 {soilBefore}→{soilAfter}，屑 {debrisAfter}");
         }
     }
 }
