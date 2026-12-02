@@ -1,0 +1,186 @@
+using System;
+using System.IO;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Xiangxia.Greybox;
+
+// 批处理截图：把灰盒的真实渲染结果导成 PNG，供人工（含远程）核对画面项。
+// 只读，不改游戏状态逻辑：所有操作都通过反射调用 GameBootstrap 自己的方法。
+namespace Xiangxia.Greybox.Editor
+{
+    public static class GreyboxShots
+    {
+        private const int W = 1920;
+        private const int H = 1080;
+        private static string _dir;
+
+        [MenuItem("Tools/Greybox/Capture Shots")]
+        public static void Run()
+        {
+            EditorSceneManager.OpenScene("Assets/Scenes/Main.unity");
+            _dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../temp/shots"));
+            Directory.CreateDirectory(_dir);
+
+            var boot = UnityEngine.Object.FindObjectOfType<GameBootstrap>();
+            if (boot == null)
+            {
+                Debug.LogError("SHOTS 场景里没有 GameBootstrap");
+                return;
+            }
+
+            Invoke(boot, "Start");
+            WakePlayers();
+            Update(boot);
+            if (Camera.main != null) Camera.main.aspect = (float)W / H;
+            Capture(boot, "01_初始画面");
+
+            // 破土：剑+横斩打在玩家前方 2 格（x=4，土），看碎块与结果行
+            Invoke(boot, "Attack");
+            Update(boot);
+            Capture(boot, "02_横斩破土");
+
+            // 碎屑下落：步进重力两帧
+            var terrain = Field(boot, "_particleTerrain") as ParticleTerrain;
+            for (int i = 0; i < 3 && terrain != null; i++) terrain.StepGravity();
+            Update(boot);
+            Capture(boot, "03_碎屑下落");
+
+            // 金铁硬化/凹陷：把玩家挪到 x=3，前方 2 格正好是 x=5 的金铁带，连打 6 次
+            var player = Field(boot, "_player") as PlayerController;
+            if (player != null)
+                player.transform.position = new Vector3(3f, 3f, -1f);
+            for (int i = 0; i < 6; i++) Invoke(boot, "Attack");
+            Update(boot);
+            LogMetals(terrain);
+            Capture(boot, "04_金铁硬化凹陷");
+
+            // 第四层敌人：颜色/血量随层数变化
+            // 编辑器里 Destroy 会延后到下一帧，不手动清理会出现两个玩家方块（截图假象，不是游戏 bug）。
+            foreach (var old in UnityEngine.Object.FindObjectsOfType<PlayerController>())
+                UnityEngine.Object.DestroyImmediate(old.gameObject);
+            SetField(boot, "_levelIndex", 3);
+            Invoke(boot, "StartRun", true);
+            WakePlayers();
+            Update(boot);
+            Capture(boot, "05_第四层敌人");
+
+            // 特写：相机缩到玩家附近，确认角色方块真的画出来了
+            var cam = Camera.main;
+            var freshPlayer = UnityEngine.Object.FindObjectOfType<PlayerController>();
+            if (cam != null && freshPlayer != null)
+            {
+                cam.orthographicSize = 3f;
+                cam.transform.position = new Vector3(freshPlayer.transform.position.x, 3f, -10f);
+                Capture(boot, "06_玩家特写");
+            }
+
+            Debug.Log("SHOTS 完成：" + _dir);
+        }
+
+        // 编辑器不跑 Play 模式，MonoBehaviour.Awake 不会自动执行；玩家方块是在 Awake 里建的，手动补一次。
+        private static void WakePlayers()
+        {
+            foreach (var pl in UnityEngine.Object.FindObjectsOfType<PlayerController>())
+                Invoke(pl, "Awake");
+        }
+
+        // 把金铁格的韧性/凹陷/实际颜色打进日志，避免只靠肉眼看截图判断配色。
+        private static void LogMetals(ParticleTerrain terrain)
+        {
+            if (terrain == null) return;
+            var grid = Field(terrain, "_grid");
+            if (grid == null) return;
+            var at = grid.GetType().GetMethod("At");
+
+            for (int x = 0; x < terrain.Width; x++)
+            {
+                int gy = ParticleTerrain.WorldToGridY(3, terrain.Height);
+                var p = at.Invoke(grid, new object[] { x, gy }) as ParticleSandbox.Particle;
+                if (p == null || p.Kind != ParticleSandbox.ParticleKind.Metal) continue;
+                var c = ParticleTerrain.ColorFor(p);
+                Debug.Log($"METAL x={x} 韧性={p.Toughness:F0} 凹陷={p.DentCount} 颜色={c.r}/{c.g}/{c.b}");
+            }
+        }
+
+        private static void Capture(GameBootstrap boot, string name)
+        {
+            var cam = Camera.main;
+            if (cam == null)
+            {
+                Debug.LogError("SHOTS 没有主相机");
+                return;
+            }
+
+            var canvas = UnityEngine.Object.FindObjectOfType<Canvas>();
+            if (canvas != null)
+            {
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = cam;
+                canvas.planeDistance = 5f;
+            }
+
+            var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
+            var prev = cam.targetTexture;
+            cam.targetTexture = rt;
+            cam.Render();
+
+            RenderTexture.active = rt;
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            tex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
+            tex.Apply();
+            RenderTexture.active = null;
+            cam.targetTexture = prev;
+
+            string path = Path.Combine(_dir, name + ".png");
+            byte[] png = tex.EncodeToPNG();
+            // 采样画面中部，非纯背景色说明真的画出了世界
+            Color32 mid = tex.GetPixel(W / 2, H / 3);
+            File.WriteAllBytes(path, png);
+
+            UnityEngine.Object.DestroyImmediate(tex);
+            rt.Release();
+            UnityEngine.Object.DestroyImmediate(rt);
+
+            var pl = UnityEngine.Object.FindObjectOfType<PlayerController>();
+            var plRenderer = pl == null ? null : pl.GetComponent<Renderer>();
+            string pInfo = pl == null
+                ? "玩家=null"
+                : $"玩家={pl.transform.position} 有渲染器={plRenderer != null} 缩放={pl.transform.localScale}";
+            Debug.Log($"SHOT {name} -> {path} 采样={mid} " +
+                $"相机 ortho={cam.orthographicSize} aspect={cam.aspect:F2} pos={cam.transform.position} {pInfo}");
+        }
+
+        private static void Update(GameBootstrap boot)
+        {
+            Invoke(boot, "UpdateHud");
+        }
+
+        private static void Invoke(object target, string method, params object[] args)
+        {
+            var mi = target.GetType().GetMethod(method,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (mi == null)
+            {
+                Debug.LogError("SHOTS 找不到方法 " + method);
+                return;
+            }
+            mi.Invoke(target, args);
+        }
+
+        private static object Field(object target, string name)
+        {
+            var fi = target.GetType().GetField(name,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            return fi == null ? null : fi.GetValue(target);
+        }
+
+        private static void SetField(object target, string name, object value)
+        {
+            var fi = target.GetType().GetField(name,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (fi != null) fi.SetValue(target, value);
+        }
+    }
+}

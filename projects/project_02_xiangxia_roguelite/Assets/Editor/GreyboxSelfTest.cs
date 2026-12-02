@@ -632,6 +632,19 @@ namespace Xiangxia.Greybox.Editor
                 $"亮度 {c0.r}→{c1.r}→{c3.r}→{c6.r}");
             Check("凹陷不影响非凹陷格", c0.r == 96,
                 $"未受击金属亮度 {c0.r}（期望 96）");
+
+            // v0.20：硬化到顶也必须仍是冷色，否则与土的暖褐色混同，玩家会把金铁当成土。
+            var hardened = ParticleSandbox.Particle.Metal();
+            hardened.Toughness = 20f;
+            var cMax = ParticleTerrain.ColorFor(hardened);
+            var cMaxDent = ParticleSandbox.Particle.Metal();
+            cMaxDent.Toughness = 20f;
+            cMaxDent.DentCount = 6;
+            var cWorst = ParticleTerrain.ColorFor(cMaxDent);
+            Check("硬化后金铁仍是冷色", cMax.b > cMax.r && (cMax.r - soilColor.r) >= 40,
+                $"硬化金铁 {cMax.r}/{cMax.g}/{cMax.b} vs 土 {soilColor.r}/{soilColor.g}/{soilColor.b}");
+            Check("硬化+凹陷最深处仍与土可辨", (cWorst.r - soilColor.r) >= 15 || cWorst.b > soilColor.b + 20,
+                $"最深凹陷 {cWorst.r}/{cWorst.g}/{cWorst.b} vs 土 {soilColor.r}/{soilColor.g}/{soilColor.b}");
         }
 
         // 粒子规模/性能压测：纯逻辑层，不建 Texture2D、不进渲染，避免把画面帧率问题混进来。

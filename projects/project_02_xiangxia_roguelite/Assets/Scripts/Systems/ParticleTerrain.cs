@@ -107,15 +107,19 @@ namespace Xiangxia.Greybox
             if (p.Kind == ParticleSandbox.ParticleKind.Soil)
                 return new Color32(115, 82, 56, 255);
 
+            // 硬化：金铁全程保持冷色，只提高亮度。v0.20 之前朝暖色走，硬化到顶是 (230,150,110)，
+            // 再叠加凹陷压暗就变成与土 (115,82,56) 几乎同色，玩家会误判那里已经是土。
             float t = Mathf.Clamp01((p.Toughness - 12f) / 8f);
-            float r = Mathf.Lerp(96f, 230f, t);
-            float g = Mathf.Lerp(112f, 150f, t);
-            float b = Mathf.Lerp(132f, 110f, t);
+            float r = Mathf.Lerp(96f, 200f, t);
+            float g = Mathf.Lerp(112f, 220f, t);
+            float b = Mathf.Lerp(132f, 240f, t);
 
-            // 凹陷：被反复轰击的格压暗，越砸越暗，形成肉眼可见的坑；与变亮的硬化色叠加可读。
-            float shade = p.DentCount >= 6 ? 0.45f
-                : p.DentCount >= 3 ? 0.62f
-                : p.DentCount >= 1 ? 0.80f
+            // 凹陷：被反复轰击的格压暗，越砸越暗，形成肉眼可见的坑。
+            // v0.20：压暗幅度收窄（0.85/0.75/0.65）。原先 0.45 会把硬化提亮整个盖掉，
+            // 结果「越打越暗」——玩家读成「砸坏了」，而实际是「更难砸了」，语义反了。
+            float shade = p.DentCount >= 6 ? 0.72f
+                : p.DentCount >= 3 ? 0.85f
+                : p.DentCount >= 1 ? 0.95f
                 : 1f;
             return new Color32(
                 (byte)(r * shade),
