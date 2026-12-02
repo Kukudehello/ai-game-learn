@@ -12,6 +12,12 @@ namespace Xiangxia.Greybox
         // 灰盒常量：面积按覆盖 Tile 格数计算（策划书推断方案）
         public const float MinArea = 1f;
 
+        // 攻击覆盖格数 = 招式面积 × 全局距离系数，最小 1 格。命中/破坏/轨迹统一用它，避免各处不一致。
+        public static int ReachCells(float moveArea)
+        {
+            return Mathf.Max(1, Mathf.RoundToInt(moveArea * GreyboxVisual.AttackReachScale));
+        }
+
         public struct Result
         {
             public float EffectiveDamage;

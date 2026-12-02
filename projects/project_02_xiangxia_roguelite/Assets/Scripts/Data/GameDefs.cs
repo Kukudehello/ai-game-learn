@@ -19,8 +19,11 @@ namespace Xiangxia.Greybox
     public static class GreyboxVisual
     {
         public const float CharacterScale = 0.5f;
-        // 地形粒子在格内留白，色块更小、颗粒感更明显；只改贴图像素，不改格子坐标与判定。
-        public const float TerrainPixelScale = 0.7f;
+        // 地形粒子填满整格（1.0=无间隙），避免地面看起来像浮空碎块；只改贴图像素，不改坐标与判定。
+        public const float TerrainPixelScale = 1.0f;
+        // 攻击距离缩放：按招式面积的 0.6 倍取格数（最小 1 格），只影响命中 reach/破坏覆盖/轨迹长度。
+        // 不改招式定义与伤害数值，避免牵动心法倍率平衡。
+        public const float AttackReachScale = 0.6f;
     }
 
     [Serializable]

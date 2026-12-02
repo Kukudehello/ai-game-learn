@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.23（8 向攻击 + 分层地形 + 攻击轨迹）===",
+                "=== 灰盒逻辑自测 v0.24（厚表层 + 无间隙 + 支撑下落 + 短攻击距离）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -848,6 +848,46 @@ namespace Xiangxia.Greybox.Editor
             Check("8 向命中：朝上打到上方", vert, "玩家(10,4) 朝(0,1) 敌(10,6)");
             bool back = CombatSystem.InAttackRange8(10f, 4f, 12f, 4f, DamageShape.Horizontal, 4f, -1, 0);
             Check("8 向命中：朝左打不到右侧", !back, "玩家(10,4) 朝(-1,0) 敌(12,4)");
+
+            // 厚表层：地表下 3 行可破，最底 1 行 Bedrock。
+            Check("表层厚度=3 行", ParticleTerrain.BreakableLayers == 3,
+                $"BreakableLayers={ParticleTerrain.BreakableLayers}");
+            var thick = new ParticleSandbox.ParticleGrid(10, 12);
+            for (int x = 0; x < 10; x++)
+                for (int wy = 0; wy < ParticleTerrain.GroundY; wy++)
+                {
+                    bool isBedrock = wy < ParticleTerrain.GroundY - ParticleTerrain.BreakableLayers;
+                    thick.Set(x, ParticleTerrain.WorldToGridY(wy, 12),
+                        isBedrock ? ParticleSandbox.Particle.Bedrock() : ParticleSandbox.Particle.Soil());
+                }
+            var deepSoilHits = thick.ApplyImpact(3,
+                ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 2, 12),
+                ParticleSandbox.DamageShape.Point, 1, 3.5f);
+            Check("深层土仍可破（非基底）", deepSoilHits.Broken == 1, $"碎 {deepSoilHits.Broken}");
+
+            // 支撑面查询：打掉脚下那格后支撑下降 1 格，角色会跟着掉。
+            var support = new ParticleSandbox.ParticleGrid(10, 12);
+            for (int x = 0; x < 10; x++)
+                for (int wy = 0; wy < ParticleTerrain.GroundY; wy++)
+                    support.Set(x, ParticleTerrain.WorldToGridY(wy, 12), ParticleSandbox.Particle.Soil());
+            int gy0 = 3;
+            support.ApplyImpact(gy0, ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+                ParticleSandbox.DamageShape.Point, 1, 3.5f);
+            // 纯逻辑支撑查询：从地表往下第一个实心格的 worldY+1。
+            int supportAfter = 0;
+            for (int wy = ParticleTerrain.GroundY - 1; wy >= 0; wy--)
+            {
+                var p = support.At(gy0, ParticleTerrain.WorldToGridY(wy, 12));
+                if (p != null && p.IsSolid) { supportAfter = wy + 1; break; }
+            }
+            Check("破坏脚下格后支撑下降", supportAfter == ParticleTerrain.GroundY - 1,
+                $"支撑 {ParticleTerrain.GroundY}→{supportAfter}");
+
+            // 攻击距离缩放：面积 8 缩到 5 格，最小仍为 1。
+            Check("攻击距离：横扫 8 格缩到 5", DamageDensity.ReachCells(8f) == 5,
+                $"8×{GreyboxVisual.AttackReachScale}={DamageDensity.ReachCells(8f)}");
+            Check("攻击距离：刺击 1 格保底", DamageDensity.ReachCells(1f) == 1,
+                $"1×{GreyboxVisual.AttackReachScale}={DamageDensity.ReachCells(1f)}");
         }
     }
 }

@@ -137,6 +137,15 @@ namespace Xiangxia.Greybox
             }
         }
 
+        // 支撑面变化：脚下方块被打掉后地面下降，站着的角色转为下落；空中不影响。
+        public void RefreshGroundSupport(float supportY)
+        {
+            if (supportY < 0f) supportY = 0f;
+            if (_grounded && supportY < transform.position.y - 0.01f)
+                _grounded = false;
+            GroundY = supportY;
+        }
+
         // 受击：无敌期内不掉血；返回实际是否掉血，供 HUD 显示。
         public bool TakeDamage(float damage)
         {

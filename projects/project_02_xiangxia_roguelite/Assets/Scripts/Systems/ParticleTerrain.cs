@@ -21,9 +21,10 @@ namespace Xiangxia.Greybox
         // 每格纹理像素：4×4 里画中心缩小的方块，边缘透明，形成颗粒感；世界尺寸不变。
         public const int PixelsPerCell = 4;
 
-        // 分层：顶部 SurfaceLayers 行可破，其余为实心基底（不可破、不硬化）。
+        // 分层：地表下 BreakableLayers 行可破，再往下为实心基底（不可破、不硬化）。
         // 世界坐标 y 向上：地表高度 = SurfaceLayers，玩家站在这条线之上。
         public const int SurfaceLayers = 4;
+        public const int BreakableLayers = 3;
         public static int GroundY { get { return SurfaceLayers; } }
 
         // 攻击落点：以脚下地表格为基准，按朝向偏移 1 格。斜向只取主轴，避免打空。
@@ -63,8 +64,8 @@ namespace Xiangxia.Greybox
                         _grid.Set(x, gy, null);
                         continue;
                     }
-                    // 脚下第一行为可破表层（含金属带），再往下是不可破实心基底。
-                    if (worldY < GroundY - 1)
+                    // 脚下 BreakableLayers 行为可破表层（金属带在脚下第一行），再往下是不可破实心基底。
+                    if (worldY < GroundY - BreakableLayers)
                     {
                         _grid.Set(x, gy, ParticleSandbox.Particle.Bedrock());
                         continue;
@@ -126,6 +127,19 @@ namespace Xiangxia.Greybox
             if (_grid == null) return 0f;
             var p = _grid.At(worldX, WorldToGridY(worldY, Height));
             return p == null ? 0f : p.Toughness;
+        }
+
+        // 该列的支撑面：从地表往下找第一个实心格，返回它的 worldY + 1（角色脚底应站的高度）。
+        // 纯查询，不改网格；角色每帧按此更新 GroundY，脚下方块被破坏后就会自然下落。
+        public int SupportYAt(int worldX)
+        {
+            if (_grid == null || worldX < 0 || worldX >= Width) return GroundY;
+            for (int wy = GroundY - 1; wy >= 0; wy--)
+            {
+                var p = _grid.At(worldX, WorldToGridY(wy, Height));
+                if (p != null && p.IsSolid) return wy + 1;
+            }
+            return 0; // 整列打穿，落到世界底
         }
 
         public static Color32 ColorFor(ParticleSandbox.Particle p)

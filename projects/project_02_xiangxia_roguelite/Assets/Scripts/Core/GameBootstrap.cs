@@ -344,6 +344,10 @@ namespace Xiangxia.Greybox
             {
                 _particleTerrain.StepGravity();
                 _gravityTimer = 0.12f;
+                // 脚下方块被破坏后支撑面下降：站着时把地面高度同步给玩家，触发自然下落。
+                // 空中/闪避中不改，避免把跳跃中的角色硬拽下去。
+                if (_player != null && !_player.IsDodging)
+                    _player.RefreshGroundSupport(_particleTerrain.SupportYAt(_player.GridX));
             }
 
             if (_notice != null && Time.time >= _noticeUntil) _notice = null;
@@ -518,7 +522,7 @@ namespace Xiangxia.Greybox
             int fx = _player.FacingX;
             int fy = _player.FacingY;
             // 斜向主轴铺格；纵向朝向向上铺，避免轨迹钻进地里。
-            int count = Mathf.Clamp(GameDatabase.Moves[_moveId].CoverCells, 2, AttackTrail.MaxCells);
+            int count = DamageDensity.ReachCells(GameDatabase.Moves[_moveId].CoverCells);
             _attackTrail.Show(cx, cy, fx, fy, count, GreyboxVisual.CharacterScale * 0.8f);
         }
 
@@ -564,8 +568,9 @@ namespace Xiangxia.Greybox
             int cx = impactCell.x;
             int cy = impactCell.y;
             SpawnAttackTrail(cx, cy);
+            int reachCells = DamageDensity.ReachCells(density.Area);
             var particleResult = _particleTerrain != null
-                ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, Mathf.RoundToInt(density.Area))
+                ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, reachCells)
                 : new ParticleSandbox.ImpactResult();
             _lastBroken = particleResult.Broken;
             _lastHardened = particleResult.Hardened;
@@ -584,7 +589,7 @@ namespace Xiangxia.Greybox
             {
                 if (enemy == null || enemy.IsDead) continue;
                 if (!CombatSystem.InAttackRange8(ax, ay, enemy.transform.position.x, enemy.transform.position.y,
-                        move.Shape, density.Area, _player.FacingX, _player.FacingY)) continue;
+                        move.Shape, reachCells, _player.FacingX, _player.FacingY)) continue;
                 enemyHits++;
                 bool killed = enemy.TakeDamage(density.EffectiveDamage);
                 if (killed)
@@ -798,7 +803,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.23（8 向攻击 + 分层地形）\n" +
+                "仙侠横板 roguelite 灰盒 v0.24（厚表层 + 短攻击距离）\n" +
                 "==============================\n" +
                 "地形: 粒子物理（表层可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +
