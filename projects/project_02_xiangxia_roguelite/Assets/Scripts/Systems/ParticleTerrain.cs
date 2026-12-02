@@ -31,13 +31,14 @@ namespace Xiangxia.Greybox
         // 中心放在 GroundY 会让方块底部悬空 0.25 格，看起来浮在地面上。
         public static float StandingY { get { return GroundY - 0.5f + GreyboxVisual.CharacterScale / 2f; } }
 
-        // 攻击落点：以脚下地表格为基准，按朝向偏移 1 格。斜向只取主轴，避免打空。
+        // 攻击落点：以角色脚下那一格为基准，按朝向偏移。斜向只取主轴，避免打空。
+        // 不能把落点钳在 groundY-1：玩家掉进自己挖的坑后，钳制会把落点算回地表第一行，
+        // 结果在同一行反复打、永远挖不深（用户 E04 实测「只能破坏第一行」）。
         public static Vector2Int ImpactCell(int playerX, int playerY, int facingX, int facingY, int groundY)
         {
-            int footWorldY = playerY <= groundY ? groundY - 1 : playerY - 1;
             int dx = facingX != 0 ? facingX : 0;
             int dy = facingY > 0 ? 1 : 0;
-            return new Vector2Int(playerX + dx, footWorldY + dy);
+            return new Vector2Int(playerX + dx, playerY - 1 + dy);
         }
 
         public static int WorldToGridY(int worldY, int height)
@@ -162,7 +163,7 @@ namespace Xiangxia.Greybox
         }
 
         public ParticleSandbox.ImpactResult ApplyImpact(int worldX, int worldY, float impact,
-            DamageShape shape, int coverCells)
+            DamageShape shape, int coverCells, int facingX = 0, int facingY = 0)
         {
             var empty = new ParticleSandbox.ImpactResult();
             if (_grid == null || Width <= 0 || Height <= 0) return empty;
@@ -173,7 +174,9 @@ namespace Xiangxia.Greybox
                 ? ParticleSandbox.DamageShape.Horizontal
                 : ParticleSandbox.DamageShape.Point;
 
-            var result = _grid.ApplyImpact(gx, gy, particleShape, coverCells, impact);
+            // 世界的 y 向上为正，网格 y 向下为正：朝下劈（facingY=-1）要对应网格 +y。
+            var result = _grid.ApplyImpact(gx, gy, particleShape, coverCells, impact,
+                facingX, -facingY);
             LastBroken = result.Broken;
             LastHardened = result.Hardened;
             LastDents = result.Dents;

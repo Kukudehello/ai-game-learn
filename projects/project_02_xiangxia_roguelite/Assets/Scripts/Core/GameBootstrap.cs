@@ -621,7 +621,8 @@ namespace Xiangxia.Greybox
             bool breaksTerrain = ParticleTerrain.AttackBreaksTerrain(_player.FacingY);
             int terrainCells = breaksTerrain ? reachCells : 0;
             var particleResult = (breaksTerrain && _particleTerrain != null)
-                ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, terrainCells)
+                ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, terrainCells,
+                    _player.FacingX, _player.FacingY)
                 : new ParticleSandbox.ImpactResult();
             _lastBroken = particleResult.Broken;
             _lastHardened = particleResult.Hardened;
@@ -882,7 +883,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.29（敌人贴地跟随 + 地形碰撞对齐）\n" +
+                "仙侠横板 roguelite 灰盒 v0.30（破坏形状随朝向旋转）\n" +
                 "==============================\n" +
                 $"地形: 粒子物理（表层 {ParticleTerrain.BreakableLayers} 行可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +

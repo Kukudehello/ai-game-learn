@@ -903,15 +903,39 @@ namespace Xiangxia.Greybox.Editor
                 $"facingY=0 → {ParticleTerrain.AttackBreaksTerrain(0)}");
             Check("朝下攻击可挖地形", ParticleTerrain.AttackBreaksTerrain(-1),
                 $"facingY=-1 → {ParticleTerrain.AttackBreaksTerrain(-1)}");
-            var floorWide = new ParticleSandbox.ParticleGrid(20, 12);
-            for (int x = 0; x < 20; x++)
-                floorWide.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+            // 朝下劈的形状：必须是一列，不能还是横着一排（用户 E04 实测「破坏同一行」）。
+            int colCount = DamageDensity.ReachCells(4f);
+            var downCells = ParticleSandbox.ParticleGrid.ShapeCells(5, 6,
+                ParticleSandbox.DamageShape.Horizontal, colCount, 0, 1);
+            bool downIsColumn = downCells.Count == colCount;
+            for (int i = 0; i < downCells.Count; i++)
+                if (downCells[i].X != 5 || downCells[i].Y != 6 + i) downIsColumn = false;
+            Check("朝下劈形状是一列而非一排", downIsColumn, $"{downCells.Count} 格");
+
+            var rightCells = ParticleSandbox.ParticleGrid.ShapeCells(5, 6,
+                ParticleSandbox.DamageShape.Horizontal, colCount, 1, 0);
+            bool rightIsRow = rightCells.Count == colCount;
+            for (int i = 0; i < rightCells.Count; i++)
+                if (rightCells[i].Y != 6) rightIsRow = false;
+            Check("水平攻击形状仍是一排", rightIsRow, $"{rightCells.Count} 格");
+
+            // 朝下实际挖：从地表第一行往下连续碎一列，而不是把一整排削平。
+            var colGrid = new ParticleSandbox.ParticleGrid(20, 12);
+            for (int k = 1; k <= ParticleTerrain.BreakableLayers; k++)
+                colGrid.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - k, 12),
                     ParticleSandbox.Particle.Soil);
-            var wideHit = floorWide.ApplyImpact(5,
+            var colHit = colGrid.ApplyImpact(5,
                 ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
-                ParticleSandbox.DamageShape.Horizontal, DamageDensity.ReachCells(4f), 3.5f);
-            Check("朝下攻击保留完整覆盖可挖洞", wideHit.Broken == DamageDensity.ReachCells(4f),
-                $"碎 {wideHit.Broken} 格");
+                ParticleSandbox.DamageShape.Horizontal, colCount, 3.5f, 0, 1);
+            Check("朝下劈碎一列土", colHit.Broken == colCount, $"碎 {colHit.Broken} 格，期望 {colCount}");
+
+            // 落点跟随玩家下坑：站在地表打第一行，掉下一层后落点跟着下移，才能继续挖深。
+            var atSurface = ParticleTerrain.ImpactCell(10, ParticleTerrain.GroundY, 0, -1,
+                ParticleTerrain.GroundY);
+            var inPit = ParticleTerrain.ImpactCell(10, ParticleTerrain.GroundY - 2, 0, -1,
+                ParticleTerrain.GroundY);
+            Check("破坏落点跟随玩家下坑（不钳回地表）", inPit.y == ParticleTerrain.GroundY - 3,
+                $"地表落点 y={atSurface.y}，坑内落点 y={inPit.y}");
 
             // 地形碰撞：站在地表时脚底只贴面不重叠；身体高度有实体格则挡住。
             float standCenter = ParticleTerrain.GroundY - 0.25f;

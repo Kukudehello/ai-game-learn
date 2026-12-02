@@ -53,24 +53,38 @@ namespace Xiangxia.Greybox.Editor
             Update(boot);
             Capture(boot, "02_水平攻击不挖地");
 
-            // 朝下破土：同招式朝下，脚下地表格被破坏；再步进重力看碎屑。
+            var terrain = Field(boot, "_particleTerrain") as ParticleTerrain;
+
+            // 朝下破土：先把角色放到 x=12 纯土层（避开 x=5 金属带），朝下单镐。
+            if (player != null)
+                player.transform.position = new Vector3(12f, ParticleTerrain.StandingY, -1f);
             if (player != null) Invoke(player, "SetFacing", 0, -1);
             Invoke(boot, "Attack");
             Update(boot);
             Capture(boot, "03_朝下破土");
 
-            // 破土特写：相机下压到地表附近，确认缺口与 5 层可破土/基底分层。
+            // 朝下连挖两镐：每镐后把角色降到新支撑面，验证能越挖越深，
+            // 而不是像 E04 那样永远只破地表第一行。
+            for (int i = 0; i < 2; i++)
+            {
+                Invoke(boot, "Attack");
+                if (player != null && terrain != null)
+                    player.transform.position = new Vector3(12f, terrain.StandingYAt(12), -1f);
+            }
+            Update(boot);
+            Capture(boot, "03c_朝下连挖三镐");
+
+            // 破土特写：相机下压到缺口附近，确认缺口的宽度/深度与 5 层可破土/基底分层。
             var shotCam = Camera.main;
             if (shotCam != null)
             {
                 shotCam.orthographicSize = 3.5f;
-                shotCam.transform.position = new Vector3(3f, 3f, -10f);
+                shotCam.transform.position = new Vector3(12f, 3f, -10f);
                 Capture(boot, "03b_破土特写");
                 shotCam.orthographicSize = 10f;
                 shotCam.transform.position = new Vector3(15.5f, 9.5f, -10f);
             }
 
-            var terrain = Field(boot, "_particleTerrain") as ParticleTerrain;
             for (int i = 0; i < 3 && terrain != null; i++) terrain.StepGravity();
             Update(boot);
             Capture(boot, "04_碎屑下落");

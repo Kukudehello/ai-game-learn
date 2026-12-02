@@ -99,6 +99,15 @@ namespace ParticleSandbox
         // 与主项目一致的破坏形状：横斩占同一行 coverCells 格，刺击只占中心 1 格。
         public static List<Coord> ShapeCells(int cx, int cy, DamageShape shape, int coverCells)
         {
+            return ShapeCells(cx, cy, shape, coverCells, 0, 0);
+        }
+
+        // 带方向的破坏形状。dirX/dirY 是**网格**方向（grid y 向下为正）。
+        // 朝下劈时若仍按水平条带铺，就会削出一条横向缺口、只破第一行（E04）；
+        // 因此纵向/斜向改为从落点沿攻击方向铺一列。
+        public static List<Coord> ShapeCells(int cx, int cy, DamageShape shape, int coverCells,
+            int dirX, int dirY)
+        {
             var cells = new List<Coord>();
             if (shape == DamageShape.Point)
             {
@@ -107,6 +116,16 @@ namespace ParticleSandbox
             }
 
             int n = Math.Max(1, coverCells);
+
+            // 纵向或斜向：从落点顺着攻击方向延伸，形成一列（斜向则为一条斜线）。
+            if (dirY != 0)
+            {
+                for (int i = 0; i < n; i++)
+                    cells.Add(new Coord(cx + dirX * i, cy + dirY * i));
+                return cells;
+            }
+
+            // 水平（或无方向）：以落点为中心向两侧展开，保持横斩原有覆盖宽度。
             int half = n / 2;
             int start = cx - half;
             for (int i = 0; i < n; i++) cells.Add(new Coord(start + i, cy));
@@ -116,8 +135,14 @@ namespace ParticleSandbox
         // 冲击判定：达标即击碎并产生碎屑；未达标的有延展性物质会加工硬化。
         public ImpactResult ApplyImpact(int cx, int cy, DamageShape shape, int coverCells, float impact)
         {
+            return ApplyImpact(cx, cy, shape, coverCells, impact, 0, 0);
+        }
+
+        public ImpactResult ApplyImpact(int cx, int cy, DamageShape shape, int coverCells, float impact,
+            int dirX, int dirY)
+        {
             var result = new ImpactResult();
-            var cells = ShapeCells(cx, cy, shape, coverCells);
+            var cells = ShapeCells(cx, cy, shape, coverCells, dirX, dirY);
 
             foreach (var c in cells)
             {
