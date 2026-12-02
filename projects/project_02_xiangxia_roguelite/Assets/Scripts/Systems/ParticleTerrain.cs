@@ -23,8 +23,8 @@ namespace Xiangxia.Greybox
 
         // 分层：地表下 BreakableLayers 行可破，再往下为实心基底（不可破、不硬化）。
         // 世界坐标 y 向上：地表高度 = SurfaceLayers，玩家站在这条线之上。
-        public const int SurfaceLayers = 4;
-        public const int BreakableLayers = 3;
+        public const int SurfaceLayers = 6;
+        public const int BreakableLayers = 5;
         public static int GroundY { get { return SurfaceLayers; } }
 
         // 角色中心应处的高度：地表格顶面(GroundY-0.5) + 角色半格高。
@@ -48,6 +48,69 @@ namespace Xiangxia.Greybox
         public static int GridToWorldY(int gridY, int height)
         {
             return height - 1 - gridY;
+        }
+
+        // 格子 (x,y) 的世界范围是 [x-0.5,x+0.5]×[y-0.5,y+0.5]；与角色 AABB 做严格重叠。
+        public static bool CellOverlapsAabb(int cellX, int cellY, float centerX, float centerY,
+            float halfW, float halfH)
+        {
+            return centerX + halfW > cellX - 0.5f && centerX - halfW < cellX + 0.5f &&
+                   centerY + halfH > cellY - 0.5f && centerY - halfH < cellY + 0.5f;
+        }
+
+        public bool IsSolidAt(int worldX, int worldY)
+        {
+            if (_grid == null || worldX < 0 || worldX >= Width || worldY < 0 || worldY >= Height) return false;
+            var p = _grid.At(worldX, WorldToGridY(worldY, Height));
+            return p != null && p.IsSolid;
+        }
+
+        // 角色 AABB 是否压到任何实体格；横向移动与跳跃顶头都用它。
+        public bool OverlapsSolid(float centerX, float centerY, float halfW, float halfH)
+        {
+            if (_grid == null) return false;
+            int minX = Mathf.FloorToInt(centerX - halfW - 0.5f);
+            int maxX = Mathf.CeilToInt(centerX + halfW + 0.5f);
+            int minY = Mathf.FloorToInt(centerY - halfH - 0.5f);
+            int maxY = Mathf.CeilToInt(centerY + halfH + 0.5f);
+            for (int x = minX; x <= maxX; x++)
+                for (int y = minY; y <= maxY; y++)
+                {
+                    if (!IsSolidAt(x, y)) continue;
+                    if (CellOverlapsAabb(x, y, centerX, centerY, halfW, halfH)) return true;
+                }
+            return false;
+        }
+
+        // 返回角色 AABB 下方、且不高于 maxTop 的最高实体顶面；没有实体则 0。
+        // 横向按角色宽度取多列，站在缺口边缘不会因为只查中心列而悬空。
+        public float SupportTopAt(float centerX, float halfW, float maxTop)
+        {
+            if (_grid == null) return 0f;
+            float best = 0f;
+            int minX = Mathf.FloorToInt(centerX - halfW - 0.5f);
+            int maxX = Mathf.CeilToInt(centerX + halfW + 0.5f);
+            for (int x = minX; x <= maxX; x++)
+            {
+                if (x < 0 || x >= Width) continue;
+                if (x + 0.5f <= centerX - halfW || x - 0.5f >= centerX + halfW) continue;
+                for (int wy = Height - 1; wy >= 0; wy--)
+                {
+                    float top = wy + 0.5f;
+                    if (top > maxTop + 0.001f) continue;
+                    if (top <= best) break;
+                    if (!IsSolidAt(x, wy)) continue;
+                    best = top;
+                    break;
+                }
+            }
+            return best;
+        }
+
+        // 水平攻击只打敌人/轨迹，不再往脚下地表格写破坏；朝下/斜下才挖地形。
+        public static bool AttackBreaksTerrain(int facingY)
+        {
+            return facingY != 0;
         }
 
         public void Generate(int width, int height)

@@ -41,8 +41,29 @@ namespace Xiangxia.Greybox
         // 灰盒地面高度：地形分层后站表层顶，由 GameBootstrap 注入。
         public float GroundY = 0f;
 
+        private ParticleTerrain _terrain;
+        private BackgroundProps.PropField _props;
+        private const float CollisionSkin = 0.001f;
+
+        private float HalfW { get { return GreyboxVisual.CharacterScale * 0.5f; } }
+        private float HalfH { get { return GreyboxVisual.CharacterScale * 0.5f; } }
+
         public bool IsGrounded => _grounded;
         public bool IsDodging => _dodgeTimer > 0f;
+
+        // 注入世界：地形实体格做横向/顶头碰撞，背景房屋屋顶/墙顶做单向可站立面。
+        public void BindWorld(ParticleTerrain terrain, BackgroundProps.PropField props)
+        {
+            _terrain = terrain;
+            _props = props;
+        }
+
+        // 截图/测试用：固定朝向，运行时按方向键会覆盖。避免绕过输入系统去改私有字段。
+        public void SetFacing(int x, int y)
+        {
+            FacingX = x == 0 ? 0 : (x > 0 ? 1 : -1);
+            FacingY = y == 0 ? 0 : (y > 0 ? 1 : -1);
+        }
 
         // 纯函数：由当前按住的方向键求朝向；无键按下时保持旧朝向。供自测覆盖。
         public static Vector2Int FacingFromHeld(bool left, bool right, bool up, bool down,
@@ -111,21 +132,11 @@ namespace Xiangxia.Greybox
                 }
             }
 
-            // 水平移动
-            transform.position += new Vector3(horizontal * MoveSpeed * dt, 0f, 0f);
+            // 水平移动：实体格会挡住，缺口的边缘按角色宽度判定，不再整格穿过去。
+            TryMoveHorizontal(horizontal * MoveSpeed * dt);
 
-            // 重力与落地（地面高度由地形分层注入，默认仍为 0）
-            if (!_grounded)
-            {
-                _vy -= Gravity * dt;
-                transform.position += new Vector3(0f, _vy * dt, 0f);
-                if (transform.position.y <= GroundY)
-                {
-                    transform.position = new Vector3(transform.position.x, GroundY, transform.position.z);
-                    _vy = 0f;
-                    _grounded = true;
-                }
-            }
+            // 重力与落地：地形实体格 + 房屋屋顶/墙顶都可作为支撑面。
+            UpdateVertical(dt);
 
             // 颜色反馈：受击无敌期闪红 > 闪避绿 > 常态
             if (_sr != null)
@@ -144,6 +155,95 @@ namespace Xiangxia.Greybox
             if (_grounded && supportY < transform.position.y - 0.01f)
                 _grounded = false;
             GroundY = supportY;
+        }
+
+        // 无参版：按当前世界（地形 + 屋顶/墙顶）重新求支撑面，供 GameBootstrap 重力步进后同步。
+        public void RefreshGroundSupport()
+        {
+            float top = ResolveSupportTop(transform.position.y - HalfH + 0.06f);
+            float center = top <= 0f ? 0f : top + HalfH;
+            if (_grounded && center < transform.position.y - 0.01f)
+                _grounded = false;
+            GroundY = center;
+        }
+
+        private float ResolveSupportTop(float maxTop)
+        {
+            float top = 0f;
+            if (_terrain != null)
+                top = Mathf.Max(top, _terrain.SupportTopAt(transform.position.x, HalfW, maxTop));
+            if (_props != null)
+                top = Mathf.Max(top, _props.SupportTopAt(transform.position.x, HalfW, maxTop));
+            return top;
+        }
+
+        private bool OverlapsWorld(float centerX, float centerY)
+        {
+            if (_terrain == null) return false;
+            return _terrain.OverlapsSolid(centerX, centerY, HalfW, HalfH - CollisionSkin);
+        }
+
+        // 扫掠式横移：每次最多 0.05 格，遇到实体格立刻停，避免速度大时穿墙。
+        public bool TryMoveHorizontal(float dx)
+        {
+            if (Mathf.Abs(dx) <= 1e-6f) return false;
+            float startX = transform.position.x;
+            float targetX = transform.position.x + dx;
+            if (_terrain != null)
+                targetX = Mathf.Clamp(targetX, 0f, _terrain.Width - 1f);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(Mathf.Abs(targetX - transform.position.x) / 0.05f));
+            float step = (targetX - transform.position.x) / steps;
+            for (int i = 0; i < steps; i++)
+            {
+                float nextX = transform.position.x + step;
+                if (OverlapsWorld(nextX, transform.position.y)) break;
+                transform.position = new Vector3(nextX, transform.position.y, transform.position.z);
+            }
+            return Mathf.Abs(transform.position.x - startX) > 1e-6f;
+        }
+
+        private void UpdateVertical(float dt)
+        {
+            float supportTop = ResolveSupportTop(transform.position.y - HalfH + 0.06f);
+            if (_grounded)
+            {
+                float expected = supportTop + HalfH;
+                if (transform.position.y - expected > 0.06f)
+                {
+                    _grounded = false;
+                }
+                else
+                {
+                    transform.position = new Vector3(transform.position.x, expected, transform.position.z);
+                    _vy = 0f;
+                    return;
+                }
+            }
+
+            _vy -= Gravity * dt;
+            float nextY = transform.position.y + _vy * dt;
+            if (_vy < 0f)
+            {
+                float top = ResolveSupportTop(transform.position.y - HalfH + 0.06f);
+                if (nextY - HalfH <= top)
+                {
+                    transform.position = new Vector3(transform.position.x, top + HalfH, transform.position.z);
+                    _vy = 0f;
+                    _grounded = true;
+                }
+                else
+                {
+                    transform.position = new Vector3(transform.position.x, nextY, transform.position.z);
+                }
+            }
+            else if (OverlapsWorld(transform.position.x, nextY))
+            {
+                _vy = 0f; // 顶头：不继续上升，也不嵌入实体格
+            }
+            else
+            {
+                transform.position = new Vector3(transform.position.x, nextY, transform.position.z);
+            }
         }
 
         // 受击：无敌期内不掉血；返回实际是否掉血，供 HUD 显示。
@@ -195,7 +295,7 @@ namespace Xiangxia.Greybox
 
             float dist = ComputeDodgeDistance(DodgeDistance, CurrentArtBonus,
                 trigger == DodgeTrigger.Direction, trigger == DodgeTrigger.Air);
-            transform.position += new Vector3(dir * dist, 0f, 0f);
+            TryMoveHorizontal(dir * dist);
             _dodgeTimer = DodgeCooldown;
 
             LastDodgeDistance = dist;

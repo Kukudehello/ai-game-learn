@@ -254,6 +254,7 @@ namespace Xiangxia.Greybox
             _seenDodgeEventId = _player.DodgeEventId;
             ApplyArtBonus();
             BuildProps();
+            _player.BindWorld(_particleTerrain, _props);
         }
 
         // 三选一阶段（重生/新开局）：从解锁池抽最多 3 本，按 1/2/3 选一本替换全部携带。
@@ -387,7 +388,7 @@ namespace Xiangxia.Greybox
                 // 脚下方块被破坏后支撑面下降：站着时把地面高度同步给玩家，触发自然下落。
                 // 空中/闪避中不改，避免把跳跃中的角色硬拽下去。
                 if (_player != null && !_player.IsDodging)
-                    _player.RefreshGroundSupport(_particleTerrain.StandingYAt(_player.GridX));
+                    _player.RefreshGroundSupport();
             }
 
             if (_props != null) _props.Step(Time.deltaTime);
@@ -614,17 +615,18 @@ namespace Xiangxia.Greybox
             int cy = impactCell.y;
             SpawnAttackTrail();
             int reachCells = DamageDensity.ReachCells(density.Area);
-            // 水平攻击只在脚下第一行开一格缺口，不按招式宽度削掉整片地板；
-            // 朝下/斜下攻击保留完整覆盖，用于挖洞让角色掉落。
-            int terrainCells = (_player.FacingY == 0) ? 1 : reachCells;
-            var particleResult = _particleTerrain != null
+            // 水平攻击只打敌人/轨迹，不再往脚下地表格写破坏；朝下/斜下才挖地形。
+            // 这样站在地表横扫不会把面前地板削掉，玩家要挖洞必须明确朝下。
+            bool breaksTerrain = ParticleTerrain.AttackBreaksTerrain(_player.FacingY);
+            int terrainCells = breaksTerrain ? reachCells : 0;
+            var particleResult = (breaksTerrain && _particleTerrain != null)
                 ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, terrainCells)
                 : new ParticleSandbox.ImpactResult();
             _lastBroken = particleResult.Broken;
             _lastHardened = particleResult.Hardened;
             _lastDents = particleResult.Dents;
-            bool soilBreak = density.Density >= ParticleSandbox.Particle.Soil().Toughness;
-            bool metalBreak = density.Density >= ParticleSandbox.Particle.Metal().Toughness;
+            bool soilBreak = breaksTerrain && density.Density >= ParticleSandbox.Particle.Soil().Toughness;
+            bool metalBreak = breaksTerrain && density.Density >= ParticleSandbox.Particle.Metal().Toughness;
 
             // 背景物件：按角色位置与招式覆盖_radius 判定波及，纯视觉反馈。
             string propInfo = "";
@@ -879,9 +881,9 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.27（背景物件破坏 + 墙体联动）\n" +
+                "仙侠横板 roguelite 灰盒 v0.28（地形碰撞 + 水平不挖地 + 5 层可破）\n" +
                 "==============================\n" +
-                "地形: 粒子物理（表层可破 + 实心基底）\n" +
+                $"地形: 粒子物理（表层 {ParticleTerrain.BreakableLayers} 行可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +
                 $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +

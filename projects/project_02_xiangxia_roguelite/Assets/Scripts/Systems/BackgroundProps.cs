@@ -175,6 +175,48 @@ namespace Xiangxia.Greybox
                 return null;
             }
 
+            // 可站立平台：只有房屋屋顶和墙顶，树不挡路也不可站。
+            // 房屋/墙仍不做横向碰撞，避免敌人被背景物卡死；玩家可从下方穿过、从上方踩住。
+            public static bool TryGetPlatformTop(PropDef def, PropRuntime rt,
+                out float left, out float right, out float top)
+            {
+                left = right = top = 0f;
+                if (def == null || rt == null) return false;
+                if (rt.State != PropState.Intact && rt.State != PropState.Shaking) return false;
+                if (def.Kind == PropKind.House)
+                {
+                    left = def.X - 0.5f;
+                    right = def.X + 0.5f;
+                    top = def.Y + 0.75f;
+                    return true;
+                }
+                if (def.Kind == PropKind.Wall)
+                {
+                    left = def.X - 0.25f;
+                    right = def.X + 0.65f;
+                    top = def.Y + 0.25f;
+                    return true;
+                }
+                return false;
+            }
+
+            // 返回角色 AABB 下方、且不高于 maxTop 的最高物件顶面；没有则 0。
+            public float SupportTopAt(float centerX, float halfW, float maxTop)
+            {
+                float best = 0f;
+                for (int i = 0; i < _defs.Count; i++)
+                {
+                    var def = _defs[i];
+                    var rt = _runtime[def.Id];
+                    float left, right, top;
+                    if (!TryGetPlatformTop(def, rt, out left, out right, out top)) continue;
+                    if (top > maxTop + 0.001f) continue;
+                    if (right <= centerX - halfW || left >= centerX + halfW) continue;
+                    if (top > best) best = top;
+                }
+                return best;
+            }
+
             private static void ApplyState(PropDef def, PropRuntime rt, PropState state)
             {
                 rt.State = state;

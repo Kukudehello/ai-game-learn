@@ -849,8 +849,8 @@ namespace Xiangxia.Greybox.Editor
             bool back = CombatSystem.InAttackRange8(10f, 4f, 12f, 4f, DamageShape.Horizontal, 4f, -1, 0);
             Check("8 向命中：朝左打不到右侧", !back, "玩家(10,4) 朝(-1,0) 敌(12,4)");
 
-            // 厚表层：地表下 3 行可破，最底 1 行 Bedrock。
-            Check("表层厚度=3 行", ParticleTerrain.BreakableLayers == 3,
+            // 厚表层：地表下 5 行可破，最底 1 行 Bedrock（v0.28 再加两层便于测试）。
+            Check("表层厚度=5 行", ParticleTerrain.BreakableLayers == 5,
                 $"BreakableLayers={ParticleTerrain.BreakableLayers}");
             var thick = new ParticleSandbox.ParticleGrid(10, 12);
             for (int x = 0; x < 10; x++)
@@ -898,16 +898,11 @@ namespace Xiangxia.Greybox.Editor
             Check("站立高度低于地表整数线", standY < ParticleTerrain.GroundY,
                 $"中心 {standY:F2} < GroundY {ParticleTerrain.GroundY}");
 
-            // 水平攻击只开一格缺口：横斩 4 格招式缩放到 2，但水平方向地形只打 1 格。
-            var floor = new ParticleSandbox.ParticleGrid(20, 12);
-            for (int x = 0; x < 20; x++)
-                floor.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
-                    ParticleSandbox.Particle.Soil);
-            int horizontalCells = 1;
-            var floorHit = floor.ApplyImpact(5,
-                ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
-                ParticleSandbox.DamageShape.Horizontal, horizontalCells, 3.5f);
-            Check("水平攻击只开一格地板缺口", floorHit.Broken == 1, $"碎 {floorHit.Broken} 格");
+            // 水平攻击不再挖地形；朝下才允许破坏，挖洞必须明确往下打。
+            Check("水平攻击不挖地形", !ParticleTerrain.AttackBreaksTerrain(0),
+                $"facingY=0 → {ParticleTerrain.AttackBreaksTerrain(0)}");
+            Check("朝下攻击可挖地形", ParticleTerrain.AttackBreaksTerrain(-1),
+                $"facingY=-1 → {ParticleTerrain.AttackBreaksTerrain(-1)}");
             var floorWide = new ParticleSandbox.ParticleGrid(20, 12);
             for (int x = 0; x < 20; x++)
                 floorWide.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
@@ -917,6 +912,61 @@ namespace Xiangxia.Greybox.Editor
                 ParticleSandbox.DamageShape.Horizontal, DamageDensity.ReachCells(4f), 3.5f);
             Check("朝下攻击保留完整覆盖可挖洞", wideHit.Broken == DamageDensity.ReachCells(4f),
                 $"碎 {wideHit.Broken} 格");
+
+            // 地形碰撞：站在地表时脚底只贴面不重叠；身体高度有实体格则挡住。
+            float standCenter = ParticleTerrain.GroundY - 0.25f;
+            float half = GreyboxVisual.CharacterScale * 0.5f - 0.001f;
+            Check("碰撞：站地表不压实体格",
+                !ParticleTerrain.CellOverlapsAabb(5, ParticleTerrain.GroundY - 1, 5f, standCenter, half, half),
+                "脚底贴面不算重叠");
+            Check("碰撞：身体高度实体格会挡住",
+                ParticleTerrain.CellOverlapsAabb(5, ParticleTerrain.GroundY, 5f, standCenter, half, half),
+                "同高度实体格应阻挡横向移动");
+
+            // 实机探针：真地形上站在地表应能正常横移，不被脚下格子误挡。
+            var probeGo = new GameObject("CollisionProbe");
+            var probe = probeGo.AddComponent<PlayerController>();
+            var probeTerrainGo = new GameObject("CollisionProbeTerrain");
+            var probeTerrain = probeTerrainGo.AddComponent<ParticleTerrain>();
+            probeTerrain.Generate(20, 12);
+            probe.BindWorld(probeTerrain, null);
+            probe.transform.position = new Vector3(5f, ParticleTerrain.StandingY, 0f);
+            bool probeMoved = probe.TryMoveHorizontal(1f);
+            Check("碰撞：站在地表可正常横移",
+                probeMoved && probe.transform.position.x > 5.9f,
+                $"x=5→{probe.transform.position.x:F2}");
+            probe.RefreshGroundSupport();
+            Check("碰撞：地表支撑高度正确",
+                Mathf.Abs(probe.GroundY - ParticleTerrain.StandingY) < 0.01f,
+                $"GroundY={probe.GroundY:F2}");
+
+            // 在身体高度塞一格实体，横移应被挡住（不再整格穿过去）。
+            var gridField = typeof(ParticleTerrain).GetField("_grid", BindingFlags.Instance | BindingFlags.NonPublic);
+            var probeGrid = gridField == null ? null : gridField.GetValue(probeTerrain);
+            var setCell = probeGrid == null ? null : probeGrid.GetType().GetMethod("Set");
+            if (setCell != null)
+                setCell.Invoke(probeGrid, new object[] { 6, ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY, 12),
+                    ParticleSandbox.Particle.Soil() });
+            probe.transform.position = new Vector3(5f, ParticleTerrain.StandingY, 0f);
+            probe.TryMoveHorizontal(1f);
+            Check("碰撞：身体高度实体格挡住横移",
+                probe.transform.position.x < 5.3f,
+                $"x=5→{probe.transform.position.x:F2}，应停在 5.25 附近");
+
+            UnityEngine.Object.DestroyImmediate(probeGo);
+            UnityEngine.Object.DestroyImmediate(probeTerrainGo);
+
+            // 背景平台：房顶/墙顶可踩，树干不可站；房屋仍不做横向碰撞。
+            var platformField = new BackgroundProps.PropField();
+            platformField.Add(new BackgroundProps.PropDef("h", PropKind.House, 10f, 4f, 10f));
+            platformField.Add(new BackgroundProps.PropDef("w", PropKind.Wall, 11f, 4f, 4f, "h"));
+            platformField.Add(new BackgroundProps.PropDef("t", PropKind.Tree, 5f, 4f, 6f));
+            Check("房顶可作为支撑面", Mathf.Abs(platformField.SupportTopAt(10f, 0.25f, 10f) - 4.75f) < 0.001f,
+                $"支撑 {platformField.SupportTopAt(10f, 0.25f, 10f):F2}");
+            Check("墙顶可作为支撑面", Mathf.Abs(platformField.SupportTopAt(11f, 0.25f, 10f) - 4.25f) < 0.001f,
+                $"支撑 {platformField.SupportTopAt(11f, 0.25f, 10f):F2}");
+            Check("树干不可站立", platformField.SupportTopAt(5f, 0.25f, 10f) <= 0.001f,
+                $"支撑 {platformField.SupportTopAt(5f, 0.25f, 10f):F2}");
 
             // 背景物件：四档威力映射。
             Check("物件威力：低于半档无反应",

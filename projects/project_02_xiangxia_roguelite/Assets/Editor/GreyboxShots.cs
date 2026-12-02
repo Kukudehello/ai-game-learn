@@ -41,30 +41,48 @@ namespace Xiangxia.Greybox.Editor
             Update(boot);
             Capture(boot, "01_初始画面");
 
-            // 破土：剑+横斩打在玩家脚下前方（土，坚度 2），看碎块与结果行。
+            // 水平攻击：剑+横斩向右，确认不再挖脚下地板（HUD 碎块 0，地面完整）。
             // 必须用正规 SelectWeapon/SelectMoveSlot：直接改字段会绕过 ValidateMove，
             // 类别不匹配时 Attack 直接返回「释放失败」，导出一张空图（Q09 老坑）。
             Invoke(boot, "SelectWeapon", "sword");
             Invoke(boot, "SelectMoveSlot", 0);
             SetField(boot, "_moveId", "slashi");
+            var player = Field(boot, "_player") as PlayerController;
+            if (player != null) Invoke(player, "SetFacing", 1, 0);
             Invoke(boot, "Attack");
             Update(boot);
-            Capture(boot, "02_横斩破土");
+            Capture(boot, "02_水平攻击不挖地");
 
-            // 碎屑下落：步进重力两帧
+            // 朝下破土：同招式朝下，脚下地表格被破坏；再步进重力看碎屑。
+            if (player != null) Invoke(player, "SetFacing", 0, -1);
+            Invoke(boot, "Attack");
+            Update(boot);
+            Capture(boot, "03_朝下破土");
+
+            // 破土特写：相机下压到地表附近，确认缺口与 5 层可破土/基底分层。
+            var shotCam = Camera.main;
+            if (shotCam != null)
+            {
+                shotCam.orthographicSize = 3.5f;
+                shotCam.transform.position = new Vector3(3f, 3f, -10f);
+                Capture(boot, "03b_破土特写");
+                shotCam.orthographicSize = 10f;
+                shotCam.transform.position = new Vector3(15.5f, 9.5f, -10f);
+            }
+
             var terrain = Field(boot, "_particleTerrain") as ParticleTerrain;
             for (int i = 0; i < 3 && terrain != null; i++) terrain.StepGravity();
             Update(boot);
-            Capture(boot, "03_碎屑下落");
+            Capture(boot, "04_碎屑下落");
 
-            // 金铁硬化/凹陷：把玩家挪到 x=3，前方 2 格正好是 x=5 的金铁带，连打 6 次
-            var player = Field(boot, "_player") as PlayerController;
+            // 金铁硬化/凹陷：站到 x=5 金属带正上方，朝下连打 6 次（密度 2.5 < 金铁 12，只硬化不碎）。
             if (player != null)
-                player.transform.position = new Vector3(3f, ParticleTerrain.StandingY, -1f);
+                player.transform.position = new Vector3(5f, ParticleTerrain.StandingY, -1f);
+            if (player != null) Invoke(player, "SetFacing", 0, -1);
             for (int i = 0; i < 6; i++) Invoke(boot, "Attack");
             Update(boot);
             LogMetals(terrain);
-            Capture(boot, "04_金铁硬化凹陷");
+            Capture(boot, "05_金铁硬化凹陷");
 
             // 第四层敌人：颜色/血量随层数变化
             // 编辑器里 Destroy 会延后到下一帧，不手动清理会出现两个玩家方块（截图假象，不是游戏 bug）。
@@ -74,7 +92,7 @@ namespace Xiangxia.Greybox.Editor
             Invoke(boot, "StartRun", true);
             WakePlayers();
             Update(boot);
-            Capture(boot, "05_第四层敌人");
+            Capture(boot, "06_第四层敌人");
 
             // 特写：相机缩到玩家附近，确认角色方块真的画出来了
             var cam = Camera.main;
@@ -82,26 +100,35 @@ namespace Xiangxia.Greybox.Editor
             if (cam != null && freshPlayer != null)
             {
                 cam.orthographicSize = 3f;
-                cam.transform.position = new Vector3(freshPlayer.transform.position.x, 3f, -10f);
-                Capture(boot, "06_玩家特写");
+                cam.transform.position = new Vector3(freshPlayer.transform.position.x,
+                    freshPlayer.transform.position.y, -10f);
+                Capture(boot, "07_玩家特写");
             }
 
             // 背景物件：初始布局（树/房屋/墙），相机对准房屋区域。
             var propPlayer = UnityEngine.Object.FindObjectOfType<PlayerController>();
             if (cam != null && propPlayer != null)
             {
-                cam.orthographicSize = 6f;
-                cam.transform.position = new Vector3(16f, 4f, -10f);
+                cam.orthographicSize = 5f;
+                cam.transform.position = new Vector3(16f, ParticleTerrain.GroundY + 1f, -10f);
                 propPlayer.transform.position = new Vector3(15f, ParticleTerrain.StandingY, -1f);
                 WakeProps();
                 Update(boot);
-                Capture(boot, "07_背景物件初始");
+                Capture(boot, "08_背景物件初始");
+
+                // 房顶可站立：把角色放到房屋顶面（房屋顶 = 站立基线 + 0.75 格）。
+                propPlayer.transform.position = new Vector3(16f,
+                    ParticleTerrain.GroundY + 0.5f + GreyboxVisual.CharacterScale / 2f, -1f);
+                WakeProps();
+                Update(boot);
+                Capture(boot, "09_房顶可站立");
             }
 
             // 背景物件：玄铁棒 + 爆劲（密度 14×2/1=28）轰倒房屋，墙体按 0.08/0.16 秒依次轰飞。
             Invoke(boot, "SelectWeapon", "club");
             SetField(boot, "_moveId", "burst");
             Invoke(boot, "ValidateMove");
+            if (propPlayer != null) Invoke(propPlayer, "SetFacing", 1, 0);
             Invoke(boot, "Attack");
             var props = Field(boot, "_props");
             if (props != null)
@@ -111,7 +138,7 @@ namespace Xiangxia.Greybox.Editor
             }
             WakeProps();
             Update(boot);
-            Capture(boot, "08_房屋轰倒墙体联动");
+            Capture(boot, "10_房屋轰倒墙体联动");
 
             Debug.Log("SHOTS 完成：" + _dir);
         }
@@ -140,7 +167,7 @@ namespace Xiangxia.Greybox.Editor
 
             for (int x = 0; x < terrain.Width; x++)
             {
-                int gy = ParticleTerrain.WorldToGridY(3, terrain.Height);
+                int gy = ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, terrain.Height);
                 var p = at.Invoke(grid, new object[] { x, gy }) as ParticleSandbox.Particle;
                 if (p == null || p.Kind != ParticleSandbox.ParticleKind.Metal) continue;
                 var c = ParticleTerrain.ColorFor(p);
