@@ -648,7 +648,7 @@ namespace Xiangxia.Greybox.Editor
         }
 
         // 粒子规模/性能压测：纯逻辑层，不建 Texture2D、不进渲染，避免把画面帧率问题混进来。
-        // 128×96 是「未来实战尺寸的假设」，当前灰盒实际网格仅 16×6；这里只测数量级与正确性。
+        // 128×96 是「未来实战尺寸的假设」，当前灰盒实际网格为 32×12；这里只测数量级与正确性。
         private static int CountParticles(ParticleSandbox.ParticleGrid g)
         {
             int n = 0;
@@ -687,7 +687,7 @@ namespace Xiangxia.Greybox.Editor
             for (int i = 0; i < iterations; i++) perf.StepGravity();
             sw.Stop();
             double avgMs = sw.Elapsed.TotalMilliseconds / iterations;
-            Results.Add($"[INFO] 大网格步进耗时 — {pw}×{ph}={pw * ph} 格，{iterations} 次平均 {avgMs:F3} ms/次（纯逻辑，批处理编辑器环境，非游戏帧率；当前实际网格仅 16×6）");
+            Results.Add($"[INFO] 大网格步进耗时 — {pw}×{ph}={pw * ph} 格，{iterations} 次平均 {avgMs:F3} ms/次（纯逻辑，批处理编辑器环境，非游戏帧率；当前实际网格 32×12）");
             Check("大网格步进耗时在有界范围", avgMs >= 0 && avgMs < 100.0,
                 $"平均 {avgMs:F3} ms/次（上限 100ms 仅防性能灾难，非帧率目标）");
 

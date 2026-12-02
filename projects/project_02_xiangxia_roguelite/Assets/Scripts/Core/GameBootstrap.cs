@@ -50,6 +50,8 @@ namespace Xiangxia.Greybox
         private int _kills;
         private bool _cleared;                  // 本层是否已清场
         private bool _debugPanel;               // F1 调试面板：常态键位不暴露调试功能
+        private bool _cameraFollow;             // F2：跟随相机（可选试验，默认关，不改默认取景）
+        private float _fps;                     // 平滑帧率，只在 F1 面板显示
         private bool _victory;                  // 已通关天宫，等玩家按 N 开新一局
         private string _notice;                 // 结算块文字（死亡/通关），按时间自动消失
         private float _noticeUntil;
@@ -106,10 +108,33 @@ namespace Xiangxia.Greybox
                 cam = go.AddComponent<Camera>();
             }
             cam.orthographic = true;
-            cam.orthographicSize = 7.5f;
-            cam.transform.position = new Vector3(8f, 3f, -10f);
+            // v0.21：网格放大到 32×12。ortho 9 时地形占屏 66%，只剩 34% 给 HUD，
+            // 一旦出现「战斗」「结果」两行就把字压到地形上；ortho 10 让地形落到下方 60%，
+            // 天空留 40%，HUD 全高约 32% 才真正不压地形。代价是左右各留 1.8 格暗边。
+            cam.orthographicSize = 10f;
+            cam.transform.position = new Vector3(15.5f, 9.5f, -10f);
             cam.backgroundColor = new Color(0.08f, 0.09f, 0.12f);
             cam.clearFlags = CameraClearFlags.SolidColor;
+        }
+
+        // 取景：默认固定视角；跟随相机是可选试验（F2，默认关），放大 6 格高并横向夹在世界内。
+        private void ApplyCamera()
+        {
+            var cam = Camera.main;
+            if (cam == null) return;
+            if (!_cameraFollow)
+            {
+                cam.orthographicSize = 10f;
+                cam.transform.position = new Vector3(15.5f, 9.5f, -10f);
+                return;
+            }
+
+            cam.orthographicSize = 6f;
+            float halfW = cam.orthographicSize * cam.aspect;
+            float minX = -0.5f + halfW;
+            float maxX = 31.5f - halfW;
+            float x = _player == null ? 15.5f : Mathf.Clamp(_player.transform.position.x, minX, maxX);
+            cam.transform.position = new Vector3(x, 5.5f, -10f);
         }
 
         private void BuildHud()
@@ -153,12 +178,12 @@ namespace Xiangxia.Greybox
             var terrainGo = new GameObject("ParticleTerrain");
             terrainGo.transform.SetParent(transform, false);
             _particleTerrain = terrainGo.AddComponent<ParticleTerrain>();
-            _particleTerrain.Generate(16, 6);
+            _particleTerrain.Generate(32, 12);
             _gravityTimer = 0f;
 
             var playerGo = new GameObject("Player");
             playerGo.transform.SetParent(transform, false);
-            playerGo.transform.position = new Vector3(2f, 3f, -1f);
+            playerGo.transform.position = new Vector3(3f, 3f, -1f);
             _player = playerGo.AddComponent<PlayerController>();
             _seenDodgeEventId = _player.DodgeEventId;
             ApplyArtBonus();
@@ -192,7 +217,7 @@ namespace Xiangxia.Greybox
             {
                 var go = new GameObject($"Enemy_{i}");
                 go.transform.SetParent(transform, false);
-                go.transform.position = new Vector3(4f + i * 1.6f, 0f, -1f);
+                go.transform.position = new Vector3(10f + i * 4f, 0f, -1f);
                 var enemy = go.AddComponent<EnemyController>();
                 enemy.Init(enemyId, _player);
                 _enemies.Add(enemy);
@@ -259,7 +284,7 @@ namespace Xiangxia.Greybox
 
         void Update()
         {
-            // 粒子重力步进：16x6 小网格，0.12s 一帧足够看清碎屑下落，不会每帧刷纹理。
+            // 粒子重力步进：32×12 网格，0.12s 一帧足够看清碎屑下落，不会每帧刷纹理。
             _gravityTimer -= Time.deltaTime;
             if (_particleTerrain != null && _gravityTimer <= 0f)
             {
@@ -293,8 +318,23 @@ namespace Xiangxia.Greybox
                 if (Input.GetKeyDown(KeyCode.F)) DebugAddExp();
                 if (Input.GetKeyDown(KeyCode.G)) DebugFillToPreserve();
                 if (Input.GetKeyDown(KeyCode.H)) DebugUnlockNext();
+                if (Input.GetKeyDown(KeyCode.F2))
+                {
+                    _cameraFollow = !_cameraFollow;
+                    ApplyCamera();
+                    _lastResult = $"[调试] 跟随相机 {(_cameraFollow ? "开（ortho 6，横向夹在世界内）" : "关（ortho 9 固定）")}";
+                }
                 if (Input.GetKeyDown(KeyCode.Backspace)) DieAndRespawn(true);
             }
+
+            // FPS 用指数平滑，避免单帧尖刺；只在 F1 面板里显示，不当性能结论用。
+            float dt = Time.unscaledDeltaTime;
+            if (dt > 0f)
+            {
+                float inst = 1f / dt;
+                _fps = _fps <= 0f ? inst : Mathf.Lerp(_fps, inst, 0.1f);
+            }
+            if (_cameraFollow) ApplyCamera();
 
             if (Input.GetKeyDown(KeyCode.Space)) Attack();
 
@@ -682,7 +722,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.19（倍率模式 + 粒子地形）\n" +
+                "仙侠横板 roguelite 灰盒 v0.21（32×12 网格 + 倍率模式）\n" +
                 "==============================\n" +
                 "地形: 粒子物理\n" +
                 $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
@@ -716,9 +756,11 @@ namespace Xiangxia.Greybox
                 text +=
                     "\n[调试面板 F1]\n" +
                     $"  位置: ({_player.GridX},{_player.GridY}) | 死亡: {_deaths} | 解锁池: {_meta.Unlocked.Count} 本\n" +
+                    $"  网格: {(_particleTerrain != null ? _particleTerrain.Width + "×" + _particleTerrain.Height : "-")} | FPS: {_fps:F0}（编辑器帧率，非打包性能） | 跟随相机: {(_cameraFollow ? "开" : "关")}\n" +
                     "  F           注入 500 经验\n" +
                     "  G           设为 6 层\n" +
                     "  H           解锁下一本功法\n" +
+                    "  F2          跟随相机开关（默认关）\n" +
                     "  Backspace   手动死亡重开\n";
             }
 
