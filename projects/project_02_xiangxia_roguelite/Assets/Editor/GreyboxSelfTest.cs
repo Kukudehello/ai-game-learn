@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.24（厚表层 + 无间隙 + 支撑下落 + 短攻击距离）===",
+                "=== 灰盒逻辑自测 v0.25（角色贴地 + 轨迹同层）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -888,6 +888,15 @@ namespace Xiangxia.Greybox.Editor
                 $"8×{GreyboxVisual.AttackReachScale}={DamageDensity.ReachCells(8f)}");
             Check("攻击距离：刺击 1 格保底", DamageDensity.ReachCells(1f) == 1,
                 $"1×{GreyboxVisual.AttackReachScale}={DamageDensity.ReachCells(1f)}");
+
+            // 站立高度：角色方块底边贴地面顶面，不再浮空半格。
+            float standY = ParticleTerrain.StandingY;
+            float groundTop = ParticleTerrain.GroundY - 0.5f;
+            float boxBottom = standY - GreyboxVisual.CharacterScale / 2f;
+            Check("角色方块底边贴地面顶面（无浮空）", Mathf.Abs(boxBottom - groundTop) < 0.001f,
+                $"底边 {boxBottom:F2}，地面顶 {groundTop:F2}");
+            Check("站立高度低于地表整数线", standY < ParticleTerrain.GroundY,
+                $"中心 {standY:F2} < GroundY {ParticleTerrain.GroundY}");
         }
     }
 }

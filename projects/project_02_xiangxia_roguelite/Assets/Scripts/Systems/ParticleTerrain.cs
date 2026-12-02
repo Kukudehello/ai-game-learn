@@ -27,6 +27,10 @@ namespace Xiangxia.Greybox
         public const int BreakableLayers = 3;
         public static int GroundY { get { return SurfaceLayers; } }
 
+        // 角色中心应处的高度：地表格顶面(GroundY-0.5) + 角色半格高。
+        // 中心放在 GroundY 会让方块底部悬空 0.25 格，看起来浮在地面上。
+        public static float StandingY { get { return GroundY - 0.5f + GreyboxVisual.CharacterScale / 2f; } }
+
         // 攻击落点：以脚下地表格为基准，按朝向偏移 1 格。斜向只取主轴，避免打空。
         public static Vector2Int ImpactCell(int playerX, int playerY, int facingX, int facingY, int groundY)
         {
@@ -137,9 +141,16 @@ namespace Xiangxia.Greybox
             for (int wy = GroundY - 1; wy >= 0; wy--)
             {
                 var p = _grid.At(worldX, WorldToGridY(wy, Height));
-                if (p != null && p.IsSolid) return wy + 1;
+                if (p != null && p.IsSolid) return wy + 1; // 地面顶面，整数高度
             }
             return 0; // 整列打穿，落到世界底
+        }
+
+        // 支撑面对应的角色中心高度（含半格高修正）；脚下方块被打掉后随之下移。
+        public float StandingYAt(int worldX)
+        {
+            int support = SupportYAt(worldX);
+            return support <= 0 ? 0f : support - 0.5f + GreyboxVisual.CharacterScale / 2f;
         }
 
         public static Color32 ColorFor(ParticleSandbox.Particle p)

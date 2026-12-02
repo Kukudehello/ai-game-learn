@@ -209,9 +209,9 @@ namespace Xiangxia.Greybox
 
             var playerGo = new GameObject("Player");
             playerGo.transform.SetParent(transform, false);
-            playerGo.transform.position = new Vector3(3f, ParticleTerrain.GroundY, -1f);
+            playerGo.transform.position = new Vector3(3f, ParticleTerrain.StandingY, -1f);
             _player = playerGo.AddComponent<PlayerController>();
-            _player.GroundY = ParticleTerrain.GroundY;
+            _player.GroundY = ParticleTerrain.StandingY;
             _seenDodgeEventId = _player.DodgeEventId;
             ApplyArtBonus();
         }
@@ -270,8 +270,8 @@ namespace Xiangxia.Greybox
             {
                 var go = new GameObject($"Enemy_{i}");
                 go.transform.SetParent(transform, false);
-                float groundY = _particleTerrain == null ? 0f : ParticleTerrain.GroundY;
-                go.transform.position = new Vector3(10f + i * 4f, groundY, -1f);
+                float standY = _particleTerrain == null ? 0f : ParticleTerrain.StandingY;
+                go.transform.position = new Vector3(10f + i * 4f, standY, -1f);
                 var enemy = go.AddComponent<EnemyController>();
                 enemy.Init(enemyId, _player);
                 _enemies.Add(enemy);
@@ -347,7 +347,7 @@ namespace Xiangxia.Greybox
                 // 脚下方块被破坏后支撑面下降：站着时把地面高度同步给玩家，触发自然下落。
                 // 空中/闪避中不改，避免把跳跃中的角色硬拽下去。
                 if (_player != null && !_player.IsDodging)
-                    _player.RefreshGroundSupport(_particleTerrain.SupportYAt(_player.GridX));
+                    _player.RefreshGroundSupport(_particleTerrain.StandingYAt(_player.GridX));
             }
 
             if (_notice != null && Time.time >= _noticeUntil) _notice = null;
@@ -516,14 +516,16 @@ namespace Xiangxia.Greybox
         }
 
         // 方块攻击轨迹：纯反馈，按朝向铺格；格数与招式覆盖一致，不参与任何判定。
-        private void SpawnAttackTrail(int cx, int cy)
+        // 轨迹画在角色所在高度，不是破坏点（破坏点在地面内部，会看起来像下一层）。
+        private void SpawnAttackTrail()
         {
-            if (_attackTrail == null) return;
+            if (_attackTrail == null || _player == null) return;
             int fx = _player.FacingX;
             int fy = _player.FacingY;
-            // 斜向主轴铺格；纵向朝向向上铺，避免轨迹钻进地里。
+            int startX = _player.GridX + (fx != 0 ? fx : 0);
+            int startY = _player.GridY;
             int count = DamageDensity.ReachCells(GameDatabase.Moves[_moveId].CoverCells);
-            _attackTrail.Show(cx, cy, fx, fy, count, GreyboxVisual.CharacterScale * 0.8f);
+            _attackTrail.Show(startX, startY, fx, fy, count, GreyboxVisual.CharacterScale * 0.8f);
         }
 
         private void Attack()
@@ -567,7 +569,7 @@ namespace Xiangxia.Greybox
                 _player.FacingX, _player.FacingY, groundY);
             int cx = impactCell.x;
             int cy = impactCell.y;
-            SpawnAttackTrail(cx, cy);
+            SpawnAttackTrail();
             int reachCells = DamageDensity.ReachCells(density.Area);
             var particleResult = _particleTerrain != null
                 ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, reachCells)
@@ -803,7 +805,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.24（厚表层 + 短攻击距离）\n" +
+                "仙侠横板 roguelite 灰盒 v0.25（角色贴地 + 轨迹同层）\n" +
                 "==============================\n" +
                 "地形: 粒子物理（表层可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +

@@ -60,7 +60,7 @@ namespace Xiangxia.Greybox.Editor
             // 金铁硬化/凹陷：把玩家挪到 x=3，前方 2 格正好是 x=5 的金铁带，连打 6 次
             var player = Field(boot, "_player") as PlayerController;
             if (player != null)
-                player.transform.position = new Vector3(3f, ParticleTerrain.GroundY, -1f);
+                player.transform.position = new Vector3(3f, ParticleTerrain.StandingY, -1f);
             for (int i = 0; i < 6; i++) Invoke(boot, "Attack");
             Update(boot);
             LogMetals(terrain);
