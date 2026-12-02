@@ -19,6 +19,8 @@ namespace Xiangxia.Greybox
     public static class GreyboxVisual
     {
         public const float CharacterScale = 0.5f;
+        // 地形粒子在格内留白，色块更小、颗粒感更明显；只改贴图像素，不改格子坐标与判定。
+        public const float TerrainPixelScale = 0.7f;
     }
 
     [Serializable]

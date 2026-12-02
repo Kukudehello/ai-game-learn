@@ -35,6 +35,23 @@ namespace Xiangxia.Greybox
             return Mathf.Abs(dx) <= reach;
         }
 
+        // 8 向命中：fx/fy 为朝向分量（-1/0/1）。斜向放宽到两轴各自容差，
+        // 保证「左上/右下」能打到斜对角附近的敌人；纯纵向用纵轴距离判定。
+        public static bool InAttackRange8(float ax, float ay, float tx, float ty,
+            DamageShape shape, float reach, int fx, int fy)
+        {
+            float dx = tx - ax;
+            float dy = ty - ay;
+            if (shape == DamageShape.Point)
+                return Mathf.Abs(dx) <= PointTolerance && Mathf.Abs(dy) <= PointTolerance;
+
+            if (fx != 0 && fy != 0)
+                return Mathf.Abs(dx) <= reach && Mathf.Abs(dy) <= RowTolerance + 1f;
+            if (fx == 0 && fy != 0)
+                return Mathf.Abs(dx) <= RowTolerance && Mathf.Abs(dy) <= reach;
+            return InAttackRange(ax, ay, tx, ty, shape, reach, fx);
+        }
+
         // 伤害直接取倍率模式的有效伤害；敌人不设护甲，避免另起一套数值维度。
         public static float ApplyDamage(float currentHp, float damage)
         {

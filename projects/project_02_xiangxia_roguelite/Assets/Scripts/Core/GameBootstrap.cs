@@ -59,6 +59,7 @@ namespace Xiangxia.Greybox
         private float _noticeUntil;
 
         private Text _hudText;
+        private AttackTrail _attackTrail;
         private int _seed = 42;
 
         void Start()
@@ -70,6 +71,9 @@ namespace Xiangxia.Greybox
             RefreshCarriedBooks(); // 只为 HUD 初始显示不空；真正携带哪本由三选一决定
             BuildCamera();
             BuildHud();
+            var trailGo = new GameObject("AttackTrail");
+            trailGo.transform.SetParent(transform, false);
+            _attackTrail = trailGo.AddComponent<AttackTrail>();
             EnterChoicePhase(); // 开局即三选一：初始池 2 本，按 1/2/3 选一本开始
         }
 
@@ -205,8 +209,9 @@ namespace Xiangxia.Greybox
 
             var playerGo = new GameObject("Player");
             playerGo.transform.SetParent(transform, false);
-            playerGo.transform.position = new Vector3(3f, 3f, -1f);
+            playerGo.transform.position = new Vector3(3f, ParticleTerrain.GroundY, -1f);
             _player = playerGo.AddComponent<PlayerController>();
+            _player.GroundY = ParticleTerrain.GroundY;
             _seenDodgeEventId = _player.DodgeEventId;
             ApplyArtBonus();
         }
@@ -265,7 +270,8 @@ namespace Xiangxia.Greybox
             {
                 var go = new GameObject($"Enemy_{i}");
                 go.transform.SetParent(transform, false);
-                go.transform.position = new Vector3(10f + i * 4f, 0f, -1f);
+                float groundY = _particleTerrain == null ? 0f : ParticleTerrain.GroundY;
+                go.transform.position = new Vector3(10f + i * 4f, groundY, -1f);
                 var enemy = go.AddComponent<EnemyController>();
                 enemy.Init(enemyId, _player);
                 _enemies.Add(enemy);
@@ -505,6 +511,17 @@ namespace Xiangxia.Greybox
                 _lastResult = "类别不匹配：" + move.Name + " 不能配 " + weapon.Name;
         }
 
+        // 方块攻击轨迹：纯反馈，按朝向铺格；格数与招式覆盖一致，不参与任何判定。
+        private void SpawnAttackTrail(int cx, int cy)
+        {
+            if (_attackTrail == null) return;
+            int fx = _player.FacingX;
+            int fy = _player.FacingY;
+            // 斜向主轴铺格；纵向朝向向上铺，避免轨迹钻进地里。
+            int count = Mathf.Clamp(GameDatabase.Moves[_moveId].CoverCells, 2, AttackTrail.MaxCells);
+            _attackTrail.Show(cx, cy, fx, fy, count, GreyboxVisual.CharacterScale * 0.8f);
+        }
+
         private void Attack()
         {
             var weapon = GameDatabase.Weapons[_weaponId];
@@ -541,8 +558,12 @@ namespace Xiangxia.Greybox
             float levelMult = state != null ? CultivationSystem.TotalMultiplier(state.Level) : 1f;
             var density = DamageDensity.EvaluateMultiplier(weapon, move, minds.ToArray(), conflictPenalty, levelMult);
 
-            int cx = _player.GridX + 2;
-            int cy = _player.GridY;
+            int groundY = _particleTerrain == null ? 0 : ParticleTerrain.GroundY;
+            var impactCell = ParticleTerrain.ImpactCell(_player.GridX, _player.GridY,
+                _player.FacingX, _player.FacingY, groundY);
+            int cx = impactCell.x;
+            int cy = impactCell.y;
+            SpawnAttackTrail(cx, cy);
             var particleResult = _particleTerrain != null
                 ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, Mathf.RoundToInt(density.Area))
                 : new ParticleSandbox.ImpactResult();
@@ -562,8 +583,8 @@ namespace Xiangxia.Greybox
             foreach (var enemy in _enemies)
             {
                 if (enemy == null || enemy.IsDead) continue;
-                if (!CombatSystem.InAttackRange(ax, ay, enemy.transform.position.x, enemy.transform.position.y,
-                        move.Shape, density.Area, 1)) continue;
+                if (!CombatSystem.InAttackRange8(ax, ay, enemy.transform.position.x, enemy.transform.position.y,
+                        move.Shape, density.Area, _player.FacingX, _player.FacingY)) continue;
                 enemyHits++;
                 bool killed = enemy.TakeDamage(density.EffectiveDamage);
                 if (killed)
@@ -777,9 +798,10 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.21（32×12 网格 + 倍率模式）\n" +
+                "仙侠横板 roguelite 灰盒 v0.23（8 向攻击 + 分层地形）\n" +
                 "==============================\n" +
-                "地形: 粒子物理\n" +
+                "地形: 粒子物理（表层可破 + 实心基底）\n" +
+                $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +
                 $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +
                 $"招式: {move.Name} ({move.Shape})\n" +
@@ -792,8 +814,9 @@ namespace Xiangxia.Greybox
                 (string.IsNullOrEmpty(_notice) ? "" : $"★ {_notice}\n") +
                 $"破坏: 碎块 {_lastBroken} | 硬化 {_lastHardened} | 凹陷 {_lastDents}\n" +
                 "\n操作:\n" +
-                "  ← → / A D   移动\n" +
-                "  ↑           跳跃\n" +
+                "  ← → / A D   移动（改变朝向）\n" +
+                "  ↑ / ↓       朝向上下（↑ 同时跳跃）\n" +
+                "  方向组合     左上/右上/左下/右下 8 向攻击\n" +
                 $"  双击←/→     闪避 {_player.DodgeDistance:F0} 格\n" +
                 $"  方向键+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, true, false):F0} 格\n" +
                 $"  跳跃中+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, false, true):F0} 格\n" +

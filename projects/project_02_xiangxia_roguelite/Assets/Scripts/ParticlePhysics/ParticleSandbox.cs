@@ -8,7 +8,7 @@ using System.Collections.Generic;
 
 namespace ParticleSandbox
 {
-    public enum ParticleKind { Empty, Soil, Metal, Debris }
+    public enum ParticleKind { Empty, Soil, Metal, Debris, Bedrock }
     public enum DamageShape { Horizontal, Point }
 
     public sealed class Particle
@@ -29,7 +29,13 @@ namespace ParticleSandbox
 
         public bool IsSolid
         {
-            get { return Kind == ParticleKind.Soil || Kind == ParticleKind.Metal; }
+            get { return Kind == ParticleKind.Soil || Kind == ParticleKind.Metal || Kind == ParticleKind.Bedrock; }
+        }
+
+        // 实心基底：不可破、不硬化、碎屑不可穿透，作为地形的托底。
+        public static Particle Bedrock()
+        {
+            return new Particle(ParticleKind.Bedrock, 9999f, 0f, 9999f);
         }
 
         public static Particle Soil()
@@ -117,6 +123,7 @@ namespace ParticleSandbox
             {
                 var p = At(c.X, c.Y);
                 if (p == null || p.Kind == ParticleKind.Empty) continue;
+                if (p.Kind == ParticleKind.Bedrock) continue; // 实心基底不可破也不硬化
 
                 if (p.Kind == ParticleKind.Debris)
                 {

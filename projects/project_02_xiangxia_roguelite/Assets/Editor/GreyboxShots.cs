@@ -41,10 +41,11 @@ namespace Xiangxia.Greybox.Editor
             Update(boot);
             Capture(boot, "01_初始画面");
 
-            // 破土：剑+横斩打在玩家前方（土，坚度 2），看碎块与结果行。
-            // 必须同时换武器和招式：开局 StartRun 会按携带功法把武器/招式重置成玄木棍+横扫，
-            // 只调 SelectWeapon 会让「横扫」配「剑」判定类别不匹配，Attack 直接返回「释放失败」，导出一张空图。
-            SetField(boot, "_weaponId", "sword");
+            // 破土：剑+横斩打在玩家脚下前方（土，坚度 2），看碎块与结果行。
+            // 必须用正规 SelectWeapon/SelectMoveSlot：直接改字段会绕过 ValidateMove，
+            // 类别不匹配时 Attack 直接返回「释放失败」，导出一张空图（Q09 老坑）。
+            Invoke(boot, "SelectWeapon", "sword");
+            Invoke(boot, "SelectMoveSlot", 0);
             SetField(boot, "_moveId", "slashi");
             Invoke(boot, "Attack");
             Update(boot);
@@ -59,7 +60,7 @@ namespace Xiangxia.Greybox.Editor
             // 金铁硬化/凹陷：把玩家挪到 x=3，前方 2 格正好是 x=5 的金铁带，连打 6 次
             var player = Field(boot, "_player") as PlayerController;
             if (player != null)
-                player.transform.position = new Vector3(3f, 3f, -1f);
+                player.transform.position = new Vector3(3f, ParticleTerrain.GroundY, -1f);
             for (int i = 0; i < 6; i++) Invoke(boot, "Attack");
             Update(boot);
             LogMetals(terrain);

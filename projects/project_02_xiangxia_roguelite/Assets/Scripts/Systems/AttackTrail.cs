@@ -1,0 +1,73 @@
+using UnityEngine;
+
+// 攻击轨迹：程序化方块，沿攻击落点方向短暂显示，给玩家可见的出手反馈。
+// 灰盒用方块，不依赖美术；只显示不参与碰撞或判定。
+
+namespace Xiangxia.Greybox
+{
+    public sealed class AttackTrail : MonoBehaviour
+    {
+        public const float LifeTime = 0.12f;      // 显示时长，够看清又不拖影
+        public const int MaxCells = 8;            // 单条轨迹最多方块数，防止大面积招式刷屏
+
+        private readonly SpriteRenderer[] _cells = new SpriteRenderer[MaxCells];
+        private int _count;
+        private float _ttl;
+        private static Sprite _square;
+
+        void Awake()
+        {
+            for (int i = 0; i < MaxCells; i++)
+            {
+                var go = new GameObject("TrailCell_" + i);
+                go.transform.SetParent(transform, false);
+                var sr = go.AddComponent<SpriteRenderer>();
+                sr.sprite = GetSquare();
+                sr.color = new Color(1f, 0.92f, 0.55f, 0.85f);
+                sr.sortingOrder = 20;
+                sr.enabled = false;
+                _cells[i] = sr;
+            }
+        }
+
+        void Update()
+        {
+            if (_ttl <= 0f) return;
+            _ttl -= Time.deltaTime;
+            if (_ttl <= 0f)
+            {
+                for (int i = 0; i < MaxCells; i++) _cells[i].enabled = false;
+                _count = 0;
+            }
+        }
+
+        // 在 (cx,cy) 起沿方向铺 count 个小方块；只有调用者传来的格坐标，不做判定。
+        public void Show(int cx, int cy, int fx, int fy, int count, float cellScale)
+        {
+            if (_cells[0] == null) Awake();
+            _count = Mathf.Clamp(count, 1, MaxCells);
+            _ttl = LifeTime;
+            for (int i = 0; i < MaxCells; i++)
+            {
+                bool active = i < _count;
+                var sr = _cells[i];
+                sr.enabled = active;
+                if (!active) continue;
+                sr.transform.position = new Vector3(cx + fx * i, cy + fy * i, -0.5f);
+                sr.transform.localScale = Vector3.one * cellScale;
+            }
+        }
+
+        private static Sprite GetSquare()
+        {
+            if (_square != null) return _square;
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            var color = new Color32(255, 255, 255, 255);
+            tex.SetPixels32(new[] { color, color, color, color });
+            tex.Apply(false);
+            tex.filterMode = FilterMode.Point;
+            _square = Sprite.Create(tex, new Rect(0f, 0f, 2f, 2f), new Vector2(0.5f, 0.5f), 2f);
+            return _square;
+        }
+    }
+}

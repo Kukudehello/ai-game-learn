@@ -32,8 +32,26 @@ namespace Xiangxia.Greybox
 
         public int GridX => Mathf.RoundToInt(transform.position.x);
         public int GridY => Mathf.RoundToInt(transform.position.y);
+
+        // 朝向：最后按下的方向键决定，斜向为两键组合，松开后保持。供攻击/轨迹/破坏点共用。
+        public int FacingX { get; private set; } = 1;
+        public int FacingY { get; private set; } = 0;
+        public Vector2Int Facing => new Vector2Int(FacingX, FacingY);
+
+        // 灰盒地面高度：地形分层后站表层顶，由 GameBootstrap 注入。
+        public float GroundY = 0f;
+
         public bool IsGrounded => _grounded;
         public bool IsDodging => _dodgeTimer > 0f;
+
+        // 纯函数：由当前按住的方向键求朝向；无键按下时保持旧朝向。供自测覆盖。
+        public static Vector2Int FacingFromHeld(bool left, bool right, bool up, bool down,
+            int curX, int curY)
+        {
+            int x = (right ? 1 : 0) - (left ? 1 : 0);
+            int y = (up ? 1 : 0) - (down ? 1 : 0);
+            return (x == 0 && y == 0) ? new Vector2Int(curX, curY) : new Vector2Int(x, y);
+        }
 
         // 位移事件：每次闪避自增，供 HUD 只在触发瞬间刷新，避免每帧刷屏
         public int DodgeEventId { get; private set; }
@@ -58,8 +76,17 @@ namespace Xiangxia.Greybox
             if (_invulnTimer > 0f) _invulnTimer -= dt;
 
             float horizontal = 0f;
-            if (Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A)) horizontal = -1f;
-            if (Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D)) horizontal = 1f;
+            bool heldLeft = Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A);
+            bool heldRight = Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D);
+            bool heldUp = Input.GetKey(KeyCode.UpArrow);
+            bool heldDown = Input.GetKey(KeyCode.DownArrow);
+            if (heldLeft) horizontal = -1f;
+            if (heldRight) horizontal = 1f;
+
+            // 朝向随方向键（含斜向），无键按下时保持上一次朝向。
+            var facing = FacingFromHeld(heldLeft, heldRight, heldUp, heldDown, FacingX, FacingY);
+            FacingX = facing.x;
+            FacingY = facing.y;
 
             // 跳跃：只用上箭头（W 已占用为招式槽 2），落地才能跳
             if (Input.GetKeyDown(KeyCode.UpArrow) && _grounded)
@@ -87,14 +114,14 @@ namespace Xiangxia.Greybox
             // 水平移动
             transform.position += new Vector3(horizontal * MoveSpeed * dt, 0f, 0f);
 
-            // 重力与落地（灰盒地面固定在 y=0）
+            // 重力与落地（地面高度由地形分层注入，默认仍为 0）
             if (!_grounded)
             {
                 _vy -= Gravity * dt;
                 transform.position += new Vector3(0f, _vy * dt, 0f);
-                if (transform.position.y <= 0f)
+                if (transform.position.y <= GroundY)
                 {
-                    transform.position = new Vector3(transform.position.x, 0f, transform.position.z);
+                    transform.position = new Vector3(transform.position.x, GroundY, transform.position.z);
                     _vy = 0f;
                     _grounded = true;
                 }
@@ -129,6 +156,8 @@ namespace Xiangxia.Greybox
             _dodgeTimer = 0f;
             _lastLeftTapTime = -999f;
             _lastRightTapTime = -999f;
+            FacingX = 1;
+            FacingY = 0;
         }
 
         // 由 GameBootstrap 设置：当前身法提供的额外位移

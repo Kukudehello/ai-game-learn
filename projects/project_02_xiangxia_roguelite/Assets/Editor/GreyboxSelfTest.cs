@@ -48,10 +48,11 @@ namespace Xiangxia.Greybox.Editor
             TestDatabaseIntegrity();
             TestParticleTerrain();
             TestParticlePerformance();
+            TestFacingAndLayeredTerrain();
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.18（含粒子性能压测）===",
+                "=== 灰盒逻辑自测 v0.23（8 向攻击 + 分层地形 + 攻击轨迹）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -787,6 +788,66 @@ namespace Xiangxia.Greybox.Editor
             int debrisAfter = CountKind(breakGrid, ParticleSandbox.ParticleKind.Debris);
             Check("破碎守恒：固体转碎屑数量相符", br.Broken == 6 && soilBefore - soilAfter == 6 && debrisAfter == 6,
                 $"碎 {br.Broken}，土 {soilBefore}→{soilAfter}，屑 {debrisAfter}");
+        }
+
+        private static void TestFacingAndLayeredTerrain()
+        {
+            // 朝向：8 向组合、松开保持、无键不重置。
+            var ne = PlayerController.FacingFromHeld(false, true, true, false, 0, 0);
+            Check("朝向：右上组合", ne.x == 1 && ne.y == 1, $"({ne.x},{ne.y})");
+            var sw = PlayerController.FacingFromHeld(true, false, false, true, 1, 1);
+            Check("朝向：左下组合", sw.x == -1 && sw.y == -1, $"({sw.x},{sw.y})");
+            var hold = PlayerController.FacingFromHeld(false, false, false, false, -1, 1);
+            Check("朝向：无键保持旧朝向", hold.x == -1 && hold.y == 1, $"({hold.x},{hold.y})");
+            var down = PlayerController.FacingFromHeld(false, false, false, true, 1, 0);
+            Check("朝向：纯下", down.x == 0 && down.y == -1, $"({down.x},{down.y})");
+
+            // 攻击落点：站地表时打脚下可破层，纵向向上不掉进基底。
+            int gy = ParticleTerrain.GroundY;
+            var right = ParticleTerrain.ImpactCell(10, gy, 1, 0, gy);
+            Check("攻击落点：朝右打脚下右一格", right.x == 11 && right.y == gy - 1,
+                $"落点 ({right.x},{right.y})，地面 y={gy}");
+            var left = ParticleTerrain.ImpactCell(10, gy, -1, 0, gy);
+            Check("攻击落点：朝左打脚下左一格", left.x == 9 && left.y == gy - 1,
+                $"落点 ({left.x},{left.y})");
+            var up = ParticleTerrain.ImpactCell(10, gy, 0, 1, gy);
+            Check("攻击落点：朝上抬一层不钻地", up.x == 10 && up.y == gy,
+                $"落点 ({up.x},{up.y})");
+
+            // 分层地形：地表下第一层可破，更下为不可破基底。
+            var grid = new ParticleSandbox.ParticleGrid(20, 12);
+            Check("地表高度=表层行数", ParticleTerrain.GroundY == ParticleTerrain.SurfaceLayers,
+                $"GroundY={ParticleTerrain.GroundY}");
+            var bedrock = ParticleSandbox.Particle.Bedrock();
+            var layerGrid = new ParticleSandbox.ParticleGrid(10, 12);
+            for (int x = 0; x < 10; x++)
+            {
+                for (int wy = 0; wy < ParticleTerrain.GroundY - 1; wy++)
+                    layerGrid.Set(x, ParticleTerrain.WorldToGridY(wy, 12), ParticleSandbox.Particle.Bedrock());
+                layerGrid.Set(x, ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+                    ParticleSandbox.Particle.Soil());
+            }
+            var bedrockHits = layerGrid.ApplyImpact(3, ParticleTerrain.WorldToGridY(0, 12),
+                ParticleSandbox.DamageShape.Point, 1, 1000f);
+            Check("实心基底不可破不硬化", bedrockHits.Broken == 0 && bedrockHits.Hardened == 0,
+                $"碎 {bedrockHits.Broken}，硬化 {bedrockHits.Hardened}");
+            var soilAtSurface = layerGrid.ApplyImpact(3,
+                ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
+                ParticleSandbox.DamageShape.Point, 1, 3.5f);
+            Check("表层土可破", soilAtSurface.Broken == 1, $"碎 {soilAtSurface.Broken}");
+            Check("基底韧性极高", bedrock.Toughness >= 9999f, $"韧性 {bedrock.Toughness}");
+
+            // 色块缩小：纹理像素数 = 格数 × PixelsPerCell。
+            Check("地形纹理每格 4 像素", ParticleTerrain.PixelsPerCell == 4,
+                $"PixelsPerCell={ParticleTerrain.PixelsPerCell}");
+
+            // 8 向命中：左上斜向能打到斜对角敌人，纯纵向能打到上方敌人。
+            bool diag = CombatSystem.InAttackRange8(10f, 4f, 9f, 5f, DamageShape.Horizontal, 4f, -1, 1);
+            Check("8 向命中：左上打到斜对角", diag, "玩家(10,4) 朝(-1,1) 敌(9,5)");
+            bool vert = CombatSystem.InAttackRange8(10f, 4f, 10f, 6f, DamageShape.Horizontal, 4f, 0, 1);
+            Check("8 向命中：朝上打到上方", vert, "玩家(10,4) 朝(0,1) 敌(10,6)");
+            bool back = CombatSystem.InAttackRange8(10f, 4f, 12f, 4f, DamageShape.Horizontal, 4f, -1, 0);
+            Check("8 向命中：朝左打不到右侧", !back, "玩家(10,4) 朝(-1,0) 敌(12,4)");
         }
     }
 }

@@ -18,6 +18,23 @@ namespace Xiangxia.Greybox
         public int LastHardened { get; private set; }
         public int LastDents { get; private set; }
 
+        // 每格纹理像素：4×4 里画中心缩小的方块，边缘透明，形成颗粒感；世界尺寸不变。
+        public const int PixelsPerCell = 4;
+
+        // 分层：顶部 SurfaceLayers 行可破，其余为实心基底（不可破、不硬化）。
+        // 世界坐标 y 向上：地表高度 = SurfaceLayers，玩家站在这条线之上。
+        public const int SurfaceLayers = 4;
+        public static int GroundY { get { return SurfaceLayers; } }
+
+        // 攻击落点：以脚下地表格为基准，按朝向偏移 1 格。斜向只取主轴，避免打空。
+        public static Vector2Int ImpactCell(int playerX, int playerY, int facingX, int facingY, int groundY)
+        {
+            int footWorldY = playerY <= groundY ? groundY - 1 : playerY - 1;
+            int dx = facingX != 0 ? facingX : 0;
+            int dy = facingY > 0 ? 1 : 0;
+            return new Vector2Int(playerX + dx, footWorldY + dy);
+        }
+
         public static int WorldToGridY(int worldY, int height)
         {
             return height - 1 - worldY;
@@ -35,29 +52,42 @@ namespace Xiangxia.Greybox
             LastBroken = LastHardened = LastDents = 0;
             _grid = new ParticleSandbox.ParticleGrid(width, height);
 
+            // worldY >= GroundY 为空（玩家站立的空间）；GroundY-1 以下：表层可破，基底实心。
             for (int x = 0; x < width; x++)
             {
                 for (int gy = 0; gy < height; gy++)
                 {
                     int worldY = GridToWorldY(gy, height);
-                    bool isMetal = worldY == 3 && x % 5 == 0;
+                    if (worldY >= GroundY)
+                    {
+                        _grid.Set(x, gy, null);
+                        continue;
+                    }
+                    // 脚下第一行为可破表层（含金属带），再往下是不可破实心基底。
+                    if (worldY < GroundY - 1)
+                    {
+                        _grid.Set(x, gy, ParticleSandbox.Particle.Bedrock());
+                        continue;
+                    }
+                    bool isMetal = worldY == GroundY - 1 && x % 5 == 0;
                     _grid.Set(x, gy, isMetal
                         ? ParticleSandbox.Particle.Metal()
                         : ParticleSandbox.Particle.Soil());
                 }
             }
 
-            _texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            _texture = new Texture2D(width * PixelsPerCell, height * PixelsPerCell, TextureFormat.RGBA32, false);
             _texture.filterMode = FilterMode.Point;
             _texture.wrapMode = TextureWrapMode.Clamp;
 
             var go = new GameObject("ParticleFieldView");
             go.transform.SetParent(transform, false);
-            // 像素中心对齐旧格子的整数世界坐标。
+            // pixelsPerUnit=PixelsPerCell，世界尺寸仍是 width×height 个单位，格子坐标不变。
             go.transform.localPosition = new Vector3((width - 1) / 2f, (height - 1) / 2f, 1f);
             _renderer = go.AddComponent<SpriteRenderer>();
-            _renderer.sprite = Sprite.Create(_texture, new Rect(0f, 0f, width, height),
-                new Vector2(0.5f, 0.5f), 1f);
+            _renderer.sprite = Sprite.Create(_texture,
+                new Rect(0f, 0f, width * PixelsPerCell, height * PixelsPerCell),
+                new Vector2(0.5f, 0.5f), PixelsPerCell);
             _renderer.sortingOrder = 0;
 
             Refresh();
@@ -106,6 +136,8 @@ namespace Xiangxia.Greybox
                 return new Color32(240, 200, 80, 255);
             if (p.Kind == ParticleSandbox.ParticleKind.Soil)
                 return new Color32(115, 82, 56, 255);
+            if (p.Kind == ParticleSandbox.ParticleKind.Bedrock)
+                return new Color32(58, 52, 48, 255);
 
             // 硬化：金铁全程保持冷色，只提高亮度。v0.20 之前朝暖色走，硬化到顶是 (230,150,110)，
             // 再叠加凹陷压暗就变成与土 (115,82,56) 几乎同色，玩家会误判那里已经是土。
@@ -131,11 +163,26 @@ namespace Xiangxia.Greybox
         private void Refresh()
         {
             if (_texture == null || _grid == null) return;
+            var clear = new Color32(0, 0, 0, 0);
+            // 先整体清空（破坏后要擦掉旧像素），再逐格画中心缩小方块。
+            for (int py = 0; py < _texture.height; py++)
+                for (int px = 0; px < _texture.width; px++)
+                    _texture.SetPixel(px, py, clear);
+
+            int inset = (int)Mathf.Round((PixelsPerCell * (1f - GreyboxVisual.TerrainPixelScale)) / 2f);
+            int span = PixelsPerCell - 2 * inset;
             for (int gy = 0; gy < Height; gy++)
             {
                 int worldY = GridToWorldY(gy, Height);
                 for (int x = 0; x < Width; x++)
-                    _texture.SetPixel(x, worldY, ColorFor(_grid.At(x, gy)));
+                {
+                    var color = ColorFor(_grid.At(x, gy));
+                    int baseX = x * PixelsPerCell;
+                    int baseY = worldY * PixelsPerCell;
+                    for (int dy = inset; dy < inset + span; dy++)
+                        for (int dx = inset; dx < inset + span; dx++)
+                            _texture.SetPixel(baseX + dx, baseY + dy, color);
+                }
             }
             _texture.Apply(false);
         }
