@@ -311,10 +311,11 @@ namespace Xiangxia.Greybox
             {
                 var go = new GameObject($"Enemy_{i}");
                 go.transform.SetParent(transform, false);
-                float standY = _particleTerrain == null ? 0f : ParticleTerrain.StandingY;
-                go.transform.position = new Vector3(10f + i * 4f, standY, -1f);
+                float spawnX = 10f + i * 4f;
+                float standY = _particleTerrain == null ? 0f : _particleTerrain.StandingYAt(Mathf.RoundToInt(spawnX));
+                go.transform.position = new Vector3(spawnX, standY, -1f);
                 var enemy = go.AddComponent<EnemyController>();
-                enemy.Init(enemyId, _player);
+                enemy.Init(enemyId, _player, _particleTerrain);
                 _enemies.Add(enemy);
             }
         }
@@ -881,7 +882,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.28（地形碰撞 + 水平不挖地 + 5 层可破）\n" +
+                "仙侠横板 roguelite 灰盒 v0.29（敌人贴地跟随 + 地形碰撞对齐）\n" +
                 "==============================\n" +
                 $"地形: 粒子物理（表层 {ParticleTerrain.BreakableLayers} 行可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +

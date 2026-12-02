@@ -956,6 +956,51 @@ namespace Xiangxia.Greybox.Editor
             UnityEngine.Object.DestroyImmediate(probeGo);
             UnityEngine.Object.DestroyImmediate(probeTerrainGo);
 
+            // 敌人地形对齐：v0.28 只给玩家加了地形碰撞，敌人那侧没同步，
+            // 结果挖空敌人脚下它会原地浮空、还能穿实体格——这条是补齐另一半。
+            Check("敌人步进：同高度可前进",
+                !EnemyController.ShouldStopAtStep(6f, 6f, false), "平地");
+            Check("敌人步进：台阶太高停住",
+                EnemyController.ShouldStopAtStep(6f, 7f, false), "高 1 格不翻越");
+            Check("敌人步进：深坑停住",
+                EnemyController.ShouldStopAtStep(6f, 4f, false), "深 2 格不跳下");
+            Check("敌人步进：浅坑可走",
+                !EnemyController.ShouldStopAtStep(6f, 5f, false), "深 1 格可过渡");
+            Check("敌人步进：实体格阻挡",
+                EnemyController.ShouldStopAtStep(6f, 6f, true), "blocked=true");
+
+            var eTerrainGo = new GameObject("EnemyProbeTerrain");
+            var eTerrain = eTerrainGo.AddComponent<ParticleTerrain>();
+            eTerrain.Generate(20, 12);
+            var eGo = new GameObject("EnemyProbe");
+            var eCtl = eGo.AddComponent<EnemyController>();
+            eCtl.Init("enemy_clay", null, eTerrain);
+            eGo.transform.position = new Vector3(5f, ParticleTerrain.StandingY, 0f);
+            eCtl.StepVertical(0.016f);
+            Check("敌人：站在地表贴住支撑面",
+                Mathf.Abs(eGo.transform.position.y - ParticleTerrain.StandingY) < 0.02f,
+                $"y={eGo.transform.position.y:F2}，期望 {ParticleTerrain.StandingY:F2}");
+
+            // 挖空脚下两层土，敌人应跟随支撑面下落，而不是浮在原处。
+            var eGrid = gridField == null ? null : gridField.GetValue(eTerrain);
+            var eSet = eGrid == null ? null : eGrid.GetType().GetMethod("Set");
+            if (eSet != null)
+            {
+                for (int k = 1; k <= 2; k++)
+                    eSet.Invoke(eGrid, new object[]
+                    {
+                        5, ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - k, 12),
+                        new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Empty)
+                    });
+            }
+            for (int i = 0; i < 30; i++) eCtl.StepVertical(0.016f);
+            float expectEnemyY = eTerrain.StandingYAt(5);
+            Check("敌人：脚下挖空后跟随下落",
+                Mathf.Abs(eGo.transform.position.y - expectEnemyY) < 0.05f,
+                $"y={eGo.transform.position.y:F2}，期望 {expectEnemyY:F2}");
+            UnityEngine.Object.DestroyImmediate(eGo);
+            UnityEngine.Object.DestroyImmediate(eTerrainGo);
+
             // 背景平台：房顶/墙顶可踩，树干不可站；房屋仍不做横向碰撞。
             var platformField = new BackgroundProps.PropField();
             platformField.Add(new BackgroundProps.PropDef("h", PropKind.House, 10f, 4f, 10f));

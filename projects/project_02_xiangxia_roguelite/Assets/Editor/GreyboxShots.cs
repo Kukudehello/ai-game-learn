@@ -140,6 +140,37 @@ namespace Xiangxia.Greybox.Editor
             Update(boot);
             Capture(boot, "10_房屋轰倒墙体联动");
 
+            // 敌人地形对齐：挖空敌人脚下两层，敌人应落到缺口底，而不是浮在半空。
+            // 注意必须重新取 _particleTerrain：上面 StartRun 会重建世界，早期的 terrain 变量是旧对象。
+            var liveTerrain = Field(boot, "_particleTerrain") as ParticleTerrain;
+            var enemies = Field(boot, "_enemies") as System.Collections.Generic.List<EnemyController>;
+            if (cam != null && enemies != null && enemies.Count > 0 && liveTerrain != null)
+            {
+                var e0 = enemies[0];
+                if (e0 != null)
+                {
+                    int ex = Mathf.RoundToInt(e0.transform.position.x);
+                    var eGrid = Field(liveTerrain, "_grid");
+                    var eSet = eGrid == null ? null : eGrid.GetType().GetMethod("Set");
+                    if (eSet != null)
+                    {
+                        for (int k = 1; k <= 2; k++)
+                            eSet.Invoke(eGrid, new object[]
+                            {
+                                ex, ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - k, liveTerrain.Height),
+                                new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Empty)
+                            });
+                    }
+                    for (int i = 0; i < 30; i++) e0.StepVertical(0.016f);
+                    cam.orthographicSize = 4f;
+                    cam.transform.position = new Vector3(ex, ParticleTerrain.GroundY - 0.5f, -10f);
+                    Update(boot);
+                    Capture(boot, "11_敌人跟随下落");
+                    Debug.Log($"ENEMY_FALL x={ex} y={e0.transform.position.y:F2} " +
+                        $"期望={liveTerrain.StandingYAt(ex):F2} 地形绑定={(Field(e0, "_terrain") != null)}");
+                }
+            }
+
             Debug.Log("SHOTS 完成：" + _dir);
         }
 
