@@ -618,6 +618,20 @@ namespace Xiangxia.Greybox.Editor
             var metalColor = ParticleTerrain.ColorFor(ParticleSandbox.Particle.Metal());
             Check("粒子地形材质颜色可区分", soilColor.r != debrisColor.r && soilColor.r != metalColor.r,
                 $"土{soilColor.r} 屑{debrisColor.r} 金{metalColor.r}");
+
+            // 凹陷可视化：同一块金属被反复轰击后颜色必须变暗，且分级（1/3/6 次三档）。
+            var fresh = ParticleSandbox.Particle.Metal();
+            var dent1 = ParticleSandbox.Particle.Metal(); dent1.DentCount = 1;
+            var dent3 = ParticleSandbox.Particle.Metal(); dent3.DentCount = 3;
+            var dent6 = ParticleSandbox.Particle.Metal(); dent6.DentCount = 6;
+            var c0 = ParticleTerrain.ColorFor(fresh);
+            var c1 = ParticleTerrain.ColorFor(dent1);
+            var c3 = ParticleTerrain.ColorFor(dent3);
+            var c6 = ParticleTerrain.ColorFor(dent6);
+            Check("凹陷着色逐级变暗", c1.r < c0.r && c3.r < c1.r && c6.r < c3.r,
+                $"亮度 {c0.r}→{c1.r}→{c3.r}→{c6.r}");
+            Check("凹陷不影响非凹陷格", c0.r == 96,
+                $"未受击金属亮度 {c0.r}（期望 96）");
         }
 
         // 粒子规模/性能压测：纯逻辑层，不建 Texture2D、不进渲染，避免把画面帧率问题混进来。

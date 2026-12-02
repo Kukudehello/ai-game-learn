@@ -2,7 +2,7 @@ using UnityEngine;
 
 // 主项目粒子地形适配层：把独立沙盒的 ParticleGrid 接进灰盒世界坐标。
 // 世界坐标 y 向上增长，ParticleGrid 的 y 向下增长，读写时使用 WorldToGridY 翻转。
-// 旧 DestructibleTerrain 保留为对照/自测用，主玩法循环改走本类。
+// 旧 DestructibleTerrain 已在 v0.19 移除运行时实现，只保留形状规则与坚度常量供自测引用。
 
 namespace Xiangxia.Greybox
 {
@@ -108,10 +108,19 @@ namespace Xiangxia.Greybox
                 return new Color32(115, 82, 56, 255);
 
             float t = Mathf.Clamp01((p.Toughness - 12f) / 8f);
+            float r = Mathf.Lerp(96f, 230f, t);
+            float g = Mathf.Lerp(112f, 150f, t);
+            float b = Mathf.Lerp(132f, 110f, t);
+
+            // 凹陷：被反复轰击的格压暗，越砸越暗，形成肉眼可见的坑；与变亮的硬化色叠加可读。
+            float shade = p.DentCount >= 6 ? 0.45f
+                : p.DentCount >= 3 ? 0.62f
+                : p.DentCount >= 1 ? 0.80f
+                : 1f;
             return new Color32(
-                (byte)Mathf.Lerp(96f, 230f, t),
-                (byte)Mathf.Lerp(112f, 150f, t),
-                (byte)Mathf.Lerp(132f, 110f, t),
+                (byte)(r * shade),
+                (byte)(g * shade),
+                (byte)(b * shade),
                 255);
         }
 
