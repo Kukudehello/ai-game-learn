@@ -36,7 +36,11 @@ namespace Xiangxia.Greybox.Editor
             if (Camera.main != null) Camera.main.aspect = (float)W / H;
             Capture(boot, "01_初始画面");
 
-            // 破土：剑+横斩打在玩家前方 2 格（x=4，土），看碎块与结果行
+            // 破土：剑+横斩打在玩家前方（土，坚度 2），看碎块与结果行。
+            // 必须同时换武器和招式：开局 StartRun 会按携带功法把武器/招式重置成玄木棍+横扫，
+            // 只调 SelectWeapon 会让「横扫」配「剑」判定类别不匹配，Attack 直接返回「释放失败」，导出一张空图。
+            SetField(boot, "_weaponId", "sword");
+            SetField(boot, "_moveId", "slashi");
             Invoke(boot, "Attack");
             Update(boot);
             Capture(boot, "02_横斩破土");
