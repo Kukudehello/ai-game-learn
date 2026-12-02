@@ -53,6 +53,8 @@ namespace Xiangxia.Greybox
         private bool _cameraFollow;             // F2：跟随相机（可选试验，默认关，不改默认取景）
         private float _fps;                     // 平滑帧率，只在 F1 面板显示
         private bool _victory;                  // 已通关天宫，等玩家按 N 开新一局
+        private bool _choosing;                 // 重生/新开局的三选一阶段：只响应 1/2/3 选功法
+        private readonly List<string> _offerChoices = new List<string>();
         private string _notice;                 // 结算块文字（死亡/通关），按时间自动消失
         private float _noticeUntil;
 
@@ -65,10 +67,10 @@ namespace Xiangxia.Greybox
             _meta = new MetaProgression();
             _loadout = new MindLoadout();
             InitDefaultLoadout();
-            RefreshCarriedBooks();
+            RefreshCarriedBooks(); // 只为 HUD 初始显示不空；真正携带哪本由三选一决定
             BuildCamera();
             BuildHud();
-            StartRun();
+            EnterChoicePhase(); // 开局即三选一：初始池 2 本，按 1/2/3 选一本开始
         }
 
         // 默认装配：功法槽插大力。身法不再插心法，位移由载体固定给。
@@ -163,8 +165,6 @@ namespace Xiangxia.Greybox
 
         private void StartRun(bool resetCultivation = true)
         {
-            if (_particleTerrain != null) Destroy(_particleTerrain.gameObject);
-            if (_player != null) Destroy(_player.gameObject);
             ClearEnemies();
             if (resetCultivation) ResetCultivation();
             _kills = 0;
@@ -175,18 +175,7 @@ namespace Xiangxia.Greybox
             if (_levelIndex >= LevelSystem.Count) _levelIndex = 0;
             _mapLevel = LevelSystem.Get(_levelIndex).Level;
 
-            var terrainGo = new GameObject("ParticleTerrain");
-            terrainGo.transform.SetParent(transform, false);
-            _particleTerrain = terrainGo.AddComponent<ParticleTerrain>();
-            _particleTerrain.Generate(32, 12);
-            _gravityTimer = 0f;
-
-            var playerGo = new GameObject("Player");
-            playerGo.transform.SetParent(transform, false);
-            playerGo.transform.position = new Vector3(3f, 3f, -1f);
-            _player = playerGo.AddComponent<PlayerController>();
-            _seenDodgeEventId = _player.DodgeEventId;
-            ApplyArtBonus();
+            BuildWorld();
 
             if (_bookIndex >= _carriedBooks.Count) _bookIndex = 0;
             string bookId = _carriedBooks[_bookIndex];
@@ -200,6 +189,65 @@ namespace Xiangxia.Greybox
             SpawnEnemies();
             _lastResult = $"新一局开始（{MapLevelLabel()}）。敌人 {_enemies.Count} 只。空格攻击，敌人会反击。";
             RefreshCultivationFeedback();
+        }
+
+        // 重建地形与玩家（不放敌人）。开局与三选一阶段共用，选择阶段画面不空但无敌人。
+        private void BuildWorld()
+        {
+            if (_particleTerrain != null) Destroy(_particleTerrain.gameObject);
+            if (_player != null) Destroy(_player.gameObject);
+
+            var terrainGo = new GameObject("ParticleTerrain");
+            terrainGo.transform.SetParent(transform, false);
+            _particleTerrain = terrainGo.AddComponent<ParticleTerrain>();
+            _particleTerrain.Generate(32, 12);
+            _gravityTimer = 0f;
+
+            var playerGo = new GameObject("Player");
+            playerGo.transform.SetParent(transform, false);
+            playerGo.transform.position = new Vector3(3f, 3f, -1f);
+            _player = playerGo.AddComponent<PlayerController>();
+            _seenDodgeEventId = _player.DodgeEventId;
+            ApplyArtBonus();
+        }
+
+        // 三选一阶段（重生/新开局）：从解锁池抽最多 3 本，按 1/2/3 选一本替换全部携带。
+        // 池不足 3 本给现有数量、不硬补重复；池只剩 1 本时没有决策可做，直接开局（策划书 4.3）。
+        private void EnterChoicePhase()
+        {
+            ClearEnemies();
+            BuildWorld();
+
+            _offerChoices.Clear();
+            _offerChoices.AddRange(_meta.Offer);
+
+            if (_offerChoices.Count <= 1)
+            {
+                _carriedBooks.Clear();
+                _carriedBooks.Add(_offerChoices.Count == 1 ? _offerChoices[0] : "book_sword");
+                _choosing = false;
+                StartRun();
+                return;
+            }
+
+            _choosing = true;
+            _runStatus = "选择功法开始新局（按 1/2/3）：" +
+                string.Join(" / ", _offerChoices.ConvertAll(id => GameDatabase.ArtBooks[id].Name));
+            _lastResult = "按 1/2/3 选一本功法，选完才开始新局。";
+        }
+
+        private void ConfirmOffer(int index)
+        {
+            if (!_choosing) return;
+            if (index < 0 || index >= _offerChoices.Count) return; // 越界忽略，不开局
+
+            string bookId = _offerChoices[index];
+            _carriedBooks.Clear();
+            _carriedBooks.Add(bookId); // 决策 1：替换全部，只带选中一本
+            _bookIndex = 0;
+            _choosing = false;
+            StartRun();
+            _lastResult = $"已选 {GameDatabase.ArtBooks[bookId].Name}，新一局开始（{MapLevelLabel()}）。敌人 {_enemies.Count} 只。";
         }
 
         private void ClearEnemies()
@@ -293,6 +341,16 @@ namespace Xiangxia.Greybox
             }
 
             if (_notice != null && Time.time >= _noticeUntil) _notice = null;
+
+            // 三选一阶段：只响应 1/2/3 选功法，其余输入与战斗逻辑全部冻结（决策 3：本局中途不换）。
+            if (_choosing)
+            {
+                if (Input.GetKeyDown(KeyCode.Alpha1)) ConfirmOffer(0);
+                if (Input.GetKeyDown(KeyCode.Alpha2)) ConfirmOffer(1);
+                if (Input.GetKeyDown(KeyCode.Alpha3)) ConfirmOffer(2);
+                UpdateHud();
+                return;
+            }
 
             if (Input.GetKeyDown(KeyCode.Alpha1)) SelectWeapon("sword");
             if (Input.GetKeyDown(KeyCode.Alpha2)) SelectWeapon("staff");
@@ -603,9 +661,8 @@ namespace Xiangxia.Greybox
             _levelIndex = 0;
             _bookIndex = 0;
             _kills = 0;
-            RefreshCarriedBooks();
-            StartRun();
-            _lastResult = $"新一局开始（上一局通关，击杀 {kills}）。";
+            EnterChoicePhase();
+            _lastResult = $"上一局通关（击杀 {kills}），选择功法开始新局。";
         }
 
         private void ShowNotice(string text, float seconds)
@@ -640,14 +697,12 @@ namespace Xiangxia.Greybox
 
             Random.InitState(_seed + _deaths);
             _meta.RollOffer();
-            RefreshCarriedBooks();
-            _bookIndex = 0;
             _levelIndex = 0; // 死亡重开回村，从第一层重新爬
-            StartRun();
             string cause = manual ? "手动死亡" : "血量归零死亡";
-            // 死亡结算单独成块：结果行只留「已重开」，结算块停留 6 秒后自动消失。
-            _lastResult = $"已重开：{MapLevelLabel()}，第 {_deaths} 次死亡。";
+            EnterChoicePhase();
             _lastCombat = "";
+            // 死亡结算单独成块：结果行只提示去选功法，结算块停留 6 秒后自动消失。
+            _lastResult = $"{cause}（第 {_deaths} 次），选择功法开始新局。";
             ShowNotice($"{cause} | 达6层保留: {preservedNames} | 新解锁: {newNames} | 解锁池 {unlockedBefore}→{_meta.Unlocked.Count} 本", 6f);
         }
 

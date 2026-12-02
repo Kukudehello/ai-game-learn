@@ -34,6 +34,11 @@ namespace Xiangxia.Greybox.Editor
             WakePlayers();
             Update(boot);
             if (Camera.main != null) Camera.main.aspect = (float)W / H;
+            // v0.22：开局即三选一，先把选择画面存档，再按 1 选第一本进入正常局面。
+            Capture(boot, "00_开局三选一");
+            Invoke(boot, "ConfirmOffer", 0);
+            WakePlayers();
+            Update(boot);
             Capture(boot, "01_初始画面");
 
             // 破土：剑+横斩打在玩家前方（土，坚度 2），看碎块与结果行。

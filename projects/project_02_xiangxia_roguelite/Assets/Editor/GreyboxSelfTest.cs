@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using Xiangxia.Greybox;
@@ -40,6 +41,7 @@ namespace Xiangxia.Greybox.Editor
             TestMinAreaThreshold();
             TestMetaProgression();
             TestPreservationVisibility();
+            TestOfferChoiceFlow();
             TestCultivation();
             TestCultivationMultiplier();
             TestDefaultModeAcceptance();
@@ -452,6 +454,61 @@ namespace Xiangxia.Greybox.Editor
             Check("供选来自解锁池", offer.TrueForAll(id => meta.IsUnlocked(id)),
                 $"供选 {string.Join(",", offer)}");
             Check("池足够时供选有 3 本", offer.Count == 3, $"实际 {offer.Count} 本");
+        }
+
+        // v0.22 重生三选一：完整流程测试（需要实例化 GameBootstrap，批处理可直接跑）。
+        private static void TestOfferChoiceFlow()
+        {
+            var bootGo = new GameObject("SelfTestBoot");
+            var boot = bootGo.AddComponent<GameBootstrap>();
+            var t = boot.GetType();
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            t.GetMethod("Start", F).Invoke(boot, null);
+
+            bool choosing = (bool)t.GetField("_choosing", F).GetValue(boot);
+            Check("开局进入三选一", choosing, "初始解锁池 2 本，Start 后应处于选择阶段");
+
+            var choices = (List<string>)t.GetField("_offerChoices", F).GetValue(boot);
+            var meta = (MetaProgression)t.GetField("_meta", F).GetValue(boot);
+            bool distinct = new HashSet<string>(choices).Count == choices.Count;
+            Check("候选来自解锁池且不重复",
+                choices.Count > 1 && distinct && choices.TrueForAll(meta.IsUnlocked),
+                $"候选 {choices.Count} 本：{string.Join(",", choices)}");
+
+            var enemiesInChoice = (List<EnemyController>)t.GetField("_enemies", F).GetValue(boot);
+            Check("选择阶段不放敌人", enemiesInChoice.Count == 0, $"实际 {enemiesInChoice.Count} 只");
+
+            t.GetMethod("ConfirmOffer", F).Invoke(boot, new object[] { 9 });
+            bool stillChoosing = (bool)t.GetField("_choosing", F).GetValue(boot);
+            Check("越界选项不开局", stillChoosing, "ConfirmOffer(9) 后仍在选择阶段");
+
+            string picked = choices[1];
+            t.GetMethod("ConfirmOffer", F).Invoke(boot, new object[] { 1 });
+            bool notChoosing = !(bool)t.GetField("_choosing", F).GetValue(boot);
+            var carried = (List<string>)t.GetField("_carriedBooks", F).GetValue(boot);
+            Check("确认后退出选择阶段", notChoosing, "ConfirmOffer(1) 开始新局");
+            Check("只带选中一本（替换全部）", carried.Count == 1 && carried[0] == picked,
+                $"携带 {string.Join(",", carried)}，应只有 {picked}");
+            var enemiesAfter = (List<EnemyController>)t.GetField("_enemies", F).GetValue(boot);
+            Check("新局已生成敌人", enemiesAfter.Count > 0, $"实际 {enemiesAfter.Count} 只");
+
+            // 池只剩 1 本：不应进入选择阶段，直接带唯一一本开局（策划书 4.3 退化行为）
+            var unlocked = (HashSet<string>)typeof(MetaProgression).GetField("_unlocked", F).GetValue(meta);
+            unlocked.Clear();
+            unlocked.Add("book_staff");
+            meta.RollOffer();
+            t.GetMethod("EnterChoicePhase", F).Invoke(boot, null);
+            bool choosing2 = (bool)t.GetField("_choosing", F).GetValue(boot);
+            var carried2 = (List<string>)t.GetField("_carriedBooks", F).GetValue(boot);
+            Check("池只剩1本不进选择", !choosing2, "单本池退化为固定选择");
+            Check("单本池直接带上并开局", carried2.Count == 1 && carried2[0] == "book_staff",
+                $"携带 {string.Join(",", carried2)}");
+
+            var hud = t.GetField("_hudText", F).GetValue(boot) as UnityEngine.UI.Text;
+            if (hud != null && hud.canvas != null)
+                UnityEngine.Object.DestroyImmediate(hud.canvas.gameObject);
+            UnityEngine.Object.DestroyImmediate(bootGo);
         }
 
         private static void TestCultivation()
