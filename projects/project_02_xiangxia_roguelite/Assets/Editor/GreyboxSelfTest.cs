@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.32（轨迹与破坏格对齐 + 碎屑限时消失）===",
+                "=== 灰盒逻辑自测 v0.33（水平攻击打身体行 + 轨迹同平面）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -952,17 +952,25 @@ namespace Xiangxia.Greybox.Editor
             var down = PlayerController.FacingFromHeld(false, false, false, true, 1, 0);
             Check("朝向：纯下", down.x == 0 && down.y == -1, $"({down.x},{down.y})");
 
-            // 攻击落点：站地表时打脚下可破层，纵向向上不掉进基底。
+            // 攻击落点：基准是「角色身体所在的那一行」，不是脚下一行。
+            // 站地表时 GridY = GroundY，身体占 [GroundY-0.5, GroundY+0.5]，所以水平落点 = GroundY；
+            // 地表那行是 GroundY-1，它的顶面才是脚底（用户 E06：水平攻击不许破坏脚下方块）。
             int gy = ParticleTerrain.GroundY;
             var right = ParticleTerrain.ImpactCell(10, gy, 1, 0, gy);
-            Check("攻击落点：朝右打脚下右一格", right.x == 11 && right.y == gy - 1,
-                $"落点 ({right.x},{right.y})，地面 y={gy}");
+            Check("攻击落点：朝右打身体所在行右一格", right.x == 11 && right.y == gy,
+                $"落点 ({right.x},{right.y})，身体行 y={gy}");
             var left = ParticleTerrain.ImpactCell(10, gy, -1, 0, gy);
-            Check("攻击落点：朝左打脚下左一格", left.x == 9 && left.y == gy - 1,
+            Check("攻击落点：朝左打身体所在行左一格", left.x == 9 && left.y == gy,
                 $"落点 ({left.x},{left.y})");
+            Check("攻击落点：水平不压到脚下一行（E06）",
+                ParticleTerrain.ImpactCell(10, gy, 1, 0, gy).y != gy - 1,
+                $"水平落点 y={gy}，脚下一行 y={gy - 1}");
             var up = ParticleTerrain.ImpactCell(10, gy, 0, 1, gy);
-            Check("攻击落点：朝上抬一层不钻地", up.x == 10 && up.y == gy,
+            Check("攻击落点：朝上不钻地", up.x == 10 && up.y >= gy,
                 $"落点 ({up.x},{up.y})");
+            var dn = ParticleTerrain.ImpactCell(10, gy, 0, -1, gy);
+            Check("攻击落点：朝下打身体下面那格", dn.x == 10 && dn.y == gy - 1,
+                $"落点 ({dn.x},{dn.y})");
 
             // 分层地形：地表下第一层可破，更下为不可破基底。
             var grid = new ParticleSandbox.ParticleGrid(20, 12);
@@ -1092,40 +1100,48 @@ namespace Xiangxia.Greybox.Editor
             }
             Check("朝左攻击只向左延伸", leftForwardOnly, "覆盖 x=" + string.Join(",", lxs));
 
-            // v0.32：水平攻击「所见即所破」——轨迹起点必须等于破坏落点格心，
-            // 不能再浮在身体中线（比地表高半格）导致画面上「轨迹在上、破坏在下一行」。
+            // E06：水平攻击必须落在**角色身体所在行**，绝不下探到脚踩的地表行。
+            // 格子 w 占世界 [w-0.5, w+0.5]；站地表时身体 5.5~6.0 = 第 GroundY 行的下半截，
+            // 地表行是 GroundY-1（占 [GroundY-1.5, GroundY-0.5]），顶面 5.5 正是脚底。
             int px0 = 10;
-            int py0 = Mathf.RoundToInt(ParticleTerrain.StandingY); // = GroundY = 6
+            int py0 = Mathf.RoundToInt(ParticleTerrain.StandingY); // = GroundY = 身体行
+            int bodyRow = py0;
+            int groundRow = ParticleTerrain.GroundY - 1;
             var hCell = ParticleTerrain.ImpactCell(px0, py0, 1, 0, ParticleTerrain.GroundY);
             var hOrigin = ParticleTerrain.TrailOrigin(px0, ParticleTerrain.StandingY, 1, 0, hCell);
-            Check("水平攻击落点在脚踩表面行", hCell.y == ParticleTerrain.GroundY - 1,
-                $"落点 ({hCell.x},{hCell.y})，表面行 y={ParticleTerrain.GroundY - 1}");
-            Check("水平轨迹起点与破坏格重合", Mathf.Abs(hOrigin.x - hCell.x) < 0.001f &&
-                Mathf.Abs(hOrigin.y - hCell.y) < 0.001f,
-                $"轨迹起点 ({hOrigin.x:F2},{hOrigin.y:F2}) vs 落点 ({hCell.x},{hCell.y})");
+            Check("水平攻击落点在角色身体行（不落到脚下一行）", hCell.y == bodyRow,
+                $"落点 ({hCell.x},{hCell.y})，身体行 {bodyRow}，地表行 {groundRow}");
+            Check("水平轨迹与角色同平面", Mathf.Abs(hOrigin.y - ParticleTerrain.StandingY) < 0.001f,
+                $"轨迹 y={hOrigin.y:F2}，角色中心 {ParticleTerrain.StandingY:F2}");
+            Check("水平轨迹与破坏格同列", Mathf.Abs(hOrigin.x - hCell.x) < 0.001f,
+                $"轨迹 x={hOrigin.x:F2}，落点 x={hCell.x}");
 
-            // v0.32：水平攻击只破表面行，绝不破到更下面一行（用户 Q13：破坏到轨迹下第二行）。
-            // 造一份和 Generate 同构的地形：worldY 1..5 可破表层，其余空/基底。
+            // 造一份和 Generate 同构的地形，并在角色身前立一道同高度的土墙：
+            // 水平攻击要打穿这道墙，而脚踩的地表行一格都不能动。
             var hGrid = new ParticleSandbox.ParticleGrid(20, 12);
             for (int k = 1; k <= ParticleTerrain.BreakableLayers; k++)
                 hGrid.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - k, 12),
                     ParticleSandbox.Particle.Soil);
+            // 墙的长度按招式覆盖格数来，否则「打不穿」会变成覆盖不够的假失败。
             int hReach = DamageDensity.ReachCells(4f);
-            // 劲压 12：够连破多格土（每格消耗 2），能真实检验是否越层。
-            hGrid.ApplyImpact(hCell.x, ParticleTerrain.WorldToGridY(hCell.y, 12),
+            int wallFrom = px0 + 1, wallTo = px0 + hReach;
+            for (int x = wallFrom; x <= wallTo; x++)
+                hGrid.Set(x, ParticleTerrain.WorldToGridY(bodyRow, 12), ParticleSandbox.Particle.Soil());
+            var hHit = hGrid.ApplyImpact(hCell.x, ParticleTerrain.WorldToGridY(hCell.y, 12),
                 ParticleSandbox.DamageShape.Horizontal, hReach, 12f, 1, 0);
-            bool surfaceRowBroken = true, lowerRowIntact = true;
+            bool groundRowIntact = true;
             for (int i = 0; i < hReach; i++)
             {
-                int gx = hCell.x + i;
-                if (hGrid.At(gx, ParticleTerrain.WorldToGridY(hCell.y, 12)) == null ||
-                    hGrid.At(gx, ParticleTerrain.WorldToGridY(hCell.y, 12)).IsSolid) surfaceRowBroken = false;
-                var below = hGrid.At(gx, ParticleTerrain.WorldToGridY(hCell.y - 1, 12));
-                if (below != null && !below.IsSolid) lowerRowIntact = false;
+                var inGround = hGrid.At(hCell.x + i, ParticleTerrain.WorldToGridY(groundRow, 12));
+                if (inGround == null || !inGround.IsSolid) groundRowIntact = false;
             }
-            Check("水平攻击破表面行前方", surfaceRowBroken, $"{hReach} 格表面行");
-            Check("水平攻击不破下面一行（Q13）", lowerRowIntact,
-                $"表面行 worldY={hCell.y}，检查下一行 worldY={hCell.y - 1} 仍实心");
+            var ownCell = hGrid.At(px0, ParticleTerrain.WorldToGridY(bodyRow, 12));
+            Check("水平攻击打穿身体行前方", hHit.Broken == wallTo - wallFrom + 1,
+                $"碎 {hHit.Broken} 格，墙 {wallTo - wallFrom + 1} 格");
+            Check("水平攻击不破坏脚踩地表行（E06）", groundRowIntact,
+                $"地表行 worldY={groundRow} 全程实心");
+            Check("水平攻击不含角色自己那一列", ownCell == null || !ownCell.IsSolid,
+                $"x={px0} 身体行 {(ownCell == null ? "空" : ownCell.Kind.ToString())}");
 
             // 朝下实际挖：从地表第一行往下连续碎一列，而不是把一整排削平。
             var colGrid = new ParticleSandbox.ParticleGrid(20, 12);

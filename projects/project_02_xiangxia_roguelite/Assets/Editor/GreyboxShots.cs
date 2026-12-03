@@ -57,16 +57,30 @@ namespace Xiangxia.Greybox.Editor
                 Debug.LogError($"TERRAIN 场景里 ParticleTerrain 数量={allTerrains.Length}（应为 1，多出来的是幽灵地形）");
             if (player != null) Invoke(player, "SetFacing", 1, 0);
             int px0 = player == null ? 0 : player.GridX;
+            // E06 起水平攻击打的是「角色身体所在行」，而平地上那一行是空气，
+            // 所以在角色身前立一段同高度的土墙，才有东西可打、也才看得出「地板没动」。
+            int bodyRow = ParticleTerrain.GroundY;
+            var hGrid = terrain == null ? null : Field(terrain, "_grid") as ParticleSandbox.ParticleGrid;
+            const int wallLen = 4;
+            if (hGrid != null)
+            {
+                for (int i = 1; i <= wallLen; i++)
+                    hGrid.Set(px0 + i, ParticleTerrain.WorldToGridY(bodyRow, terrain.Height),
+                        ParticleSandbox.Particle.Soil());
+                Invoke(terrain, "Refresh");
+            }
             Invoke(boot, "Attack");
             Update(boot);
             if (terrain != null)
             {
                 bool underIntact = terrain.IsSolidAt(px0, ParticleTerrain.GroundY - 1);
-                bool aheadBroken = !terrain.IsSolidAt(px0 + 1, ParticleTerrain.GroundY - 1);
-                Debug.Log($"HORIZONTAL 玩家x={px0} 脚下完好={underIntact} 前方已破={aheadBroken} " +
+                bool bodyAheadBroken = !terrain.IsSolidAt(px0 + 1, bodyRow);
+                bool groundAheadIntact = terrain.IsSolidAt(px0 + 1, ParticleTerrain.GroundY - 1);
+                Debug.Log($"HORIZONTAL 玩家x={px0} 脚下地表完好={underIntact} " +
+                    $"身体行前方已破={bodyAheadBroken} 前方地表完好={groundAheadIntact} " +
                     $"碎={Field(boot, "_lastBroken")} 积累={Field(boot, "_lastDamaged")}");
             }
-            Capture(boot, "02_水平攻击打前方");
+            Capture(boot, "02_水平攻击打同层墙");
 
             // 朝下破土：先把角色放到 x=12 纯土层（避开 x=5 金属带），朝下单镐。
             if (player != null)

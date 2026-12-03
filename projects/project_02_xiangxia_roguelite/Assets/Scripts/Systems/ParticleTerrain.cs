@@ -47,26 +47,32 @@ namespace Xiangxia.Greybox
         // 中心放在 GroundY 会让方块底部悬空 0.25 格，看起来浮在地面上。
         public static float StandingY { get { return GroundY - 0.5f + GreyboxVisual.CharacterScale / 2f; } }
 
-        // 攻击落点：以角色脚下那一格为基准，按朝向偏移。斜向只取主轴，避免打空。
+        // 攻击落点：以角色**身体所在的那一行**为基准，按朝向偏移。斜向只取主轴，避免打空。
+        //
+        // 格子 w 占世界 [w-0.5, w+0.5]（与 CellOverlapsAabb、纹理渲染一致）。角色站地表时
+        // 中心 5.75、身体占 5.5~6.0，正好是第 GroundY 行的下半截；地表那行是 GroundY-1
+        // （占 [GroundY-1.5, GroundY-0.5]），它的顶面就是角色脚底。
+        // 旧写法基准恒为 playerY-1，把「水平」和「向上」一起往下压了一行：水平攻击于是削的是
+        // 脚踩那块地表（用户反复报的「破坏脚下方块」），轨迹也跟着画在脚下（「比角色低一层」）。
+        // 朝下要打的本来就是身体下面那格，只有它需要 -1。
         // 不能把落点钳在 groundY-1：玩家掉进自己挖的坑后，钳制会把落点算回地表第一行，
         // 结果在同一行反复打、永远挖不深（用户 E04 实测「只能破坏第一行」）。
         public static Vector2Int ImpactCell(int playerX, int playerY, int facingX, int facingY, int groundY)
         {
             int dx = facingX != 0 ? facingX : 0;
-            int dy = facingY > 0 ? 1 : 0;
-            return new Vector2Int(playerX + dx, playerY - 1 + dy);
+            int dy = facingY < 0 ? -1 : 0;
+            return new Vector2Int(playerX + dx, playerY + dy);
         }
 
-        // 攻击轨迹起点：必须与被破坏的格子对齐，做到「所见即所破」。
-        // 水平攻击旧版起点用玩家身体中线(y=StandingY)且 x 偏半格，轨迹浮在地面上方、
-        // 破坏却落在脚下地表行，看起来像「轨迹在上、破坏在下一行/两行」，同水平那格打不到。
-        // 改为直接用落点格心，轨迹方块与 ApplyImpact 的格子一一重合。
-        // 竖直/斜向保持原样（用户确认过朝下轨迹没问题），仍从玩家身前按朝向铺。
+        // 攻击轨迹起点。两条都要满足：① 与角色同平面（不能画在脚下）；② 与真正被破坏的格子同列，
+        // 做到「所见即所破」。
+        // 水平：x 钉在落点那一列，y 用角色身体中线——落点格占 [y-0.5, y+0.5]，身体中线正好在格内。
+        // 竖直/斜向：保持原样（用户确认过朝下轨迹没问题），从角色身前按朝向铺。
         public static Vector2 TrailOrigin(float playerX, float playerY, int facingX, int facingY,
             Vector2Int impactCell)
         {
             if (facingY == 0)
-                return new Vector2(impactCell.x, impactCell.y);
+                return new Vector2(impactCell.x, playerY);
             float x = playerX + (facingX != 0 ? facingX * 0.5f : 0f);
             float y = playerY + (facingY > 0 ? 0.5f : 0f);
             return new Vector2(x, y);
