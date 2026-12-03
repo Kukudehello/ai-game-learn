@@ -84,8 +84,9 @@ namespace Xiangxia.Greybox
         public bool Fits(WeaponCategory cat) => IsUniversal || AllowedCategory == cat;
     }
 
-    // 心法：灰盒用加法（倍率改造延后）。
-    // FlatDamageBonus 影响招式，AreaDelta 影响破坏面积。
+    // 心法：L3《同源》起只有一条口径——倍率。DamageMultiplier 影响招式伤害（连乘），
+    // AreaDelta 影响破坏面积。旧的 FlatDamageBonus 加法字段已删除：两个字段并存时
+    // 只能有一条真正生效，另一条就是坑（HUD 显示一套、结算走另一套）。
     // MoveDistanceBonus：装在功法槽时对身法位移的格数影响（正=加速如疾风，负=减速如重力）。
     //   身法自身不插心法；功法槽心法仍可正/负影响身法，这是跨系统取舍。
     [Serializable]
@@ -94,19 +95,18 @@ namespace Xiangxia.Greybox
         public string Id;
         public string Name;
         public MindType Type;
-        public float FlatDamageBonus;     // 当前灰盒加法模式使用
-        public float DamageMultiplier;    // 倍率模式使用：1.0=无加成，1.25=+25%
+        public float DamageMultiplier;    // 1.0=无加成，1.25=+25%
         public int AreaDelta;
         public float MoveDistanceBonus;   // 装功法槽时对身法位移的格数影响，可正可负
         public MindSlot Slot = MindSlot.Both;      // 可装范围，默认两边都能装
         public float OppositePenalty = 0f;         // 互斥心法：装一边时对另一系统的削弱（如重力减速 -0.5 倍率）
 
-        public MindDef(string id, string name, MindType type, float damageBonus = 0f,
+        public MindDef(string id, string name, MindType type,
             int areaDelta = 0, float moveBonus = 0f, float damageMult = 1f,
             MindSlot slot = MindSlot.Both, float oppositePenalty = 0f)
         {
             Id = id; Name = name; Type = type;
-            FlatDamageBonus = damageBonus; DamageMultiplier = damageMult;
+            DamageMultiplier = damageMult;
             AreaDelta = areaDelta; MoveDistanceBonus = moveBonus;
             Slot = slot; OppositePenalty = oppositePenalty;
         }
@@ -222,16 +222,16 @@ namespace Xiangxia.Greybox
             // 8 心法：通用为主，1 专用，1 互斥。
             // MoveDistanceBonus 只对「装在功法槽」生效：疾风 +3 为正影响，重力 -2 为负影响。
             // 大力/壁障设为 0，避免默认装配改变已验证的身法 4 格手感；语义上也不该加位移。
-            Minds["power"]    = new MindDef("power", "大力", MindType.Universal, 3f, 0, 0f, 1.25f);
-            Minds["focus"]    = new MindDef("focus", "凝神", MindType.Universal, 1.5f, 0, 0f, 1.12f);
-            Minds["sharp"]    = new MindDef("sharp", "锋锐", MindType.Universal, 2f, -1, 0f, 1.18f);
-            Minds["condense"] = new MindDef("condense", "凝劲", MindType.Universal, 0f, -1, 0f, 1.10f);
-            Minds["heavy"]    = new MindDef("heavy", "沉劲", MindType.Universal, 5f, 1, 0f, 1.35f);
+            Minds["power"]    = new MindDef("power", "大力", MindType.Universal, 0, 0f, 1.25f);
+            Minds["focus"]    = new MindDef("focus", "凝神", MindType.Universal, 0, 0f, 1.12f);
+            Minds["sharp"]    = new MindDef("sharp", "锋锐", MindType.Universal, -1, 0f, 1.18f);
+            Minds["condense"] = new MindDef("condense", "凝劲", MindType.Universal, -1, 0f, 1.10f);
+            Minds["heavy"]    = new MindDef("heavy", "沉劲", MindType.Universal, 1, 0f, 1.35f);
             // 疾风：装功法槽给身法 +3 格（正影响），招式倍率仅 ×1.05。
-            Minds["swift"]    = new MindDef("swift", "疾风", MindType.Universal, 0f, 0, 3f, 1.05f);
-            Minds["wall"]     = new MindDef("wall", "壁障", MindType.Exclusive, 0f, 0, 0f, 1.08f, MindSlot.Book);
+            Minds["swift"]    = new MindDef("swift", "疾风", MindType.Universal, 0, 3f, 1.05f);
+            Minds["wall"]     = new MindDef("wall", "壁障", MindType.Exclusive, 0, 0f, 1.08f, MindSlot.Book);
             // 重力：装功法槽加招式倍率×1.40，同时身法 -2 格再 ×0.50（互斥双重代价）。
-            Minds["gravity"]  = new MindDef("gravity", "重力", MindType.Conflicting, 4f, 0, -2f, 1.40f, MindSlot.Both, 0.5f);
+            Minds["gravity"]  = new MindDef("gravity", "重力", MindType.Conflicting, 0, -2f, 1.40f, MindSlot.Both, 0.5f);
 
             var swordBook = new ArtBookDef("book_sword", "青锋剑诀", WeaponCategory.Sword);
             swordBook.MoveIds.AddRange(new[] { "slashi", "pierce", "cleave", "basic" });

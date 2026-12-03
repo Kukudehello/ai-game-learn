@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.35（L2 变法：四种破坏形状）===",
+                "=== 灰盒逻辑自测 v0.36（L3 同源：伤害只剩一条公式）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -421,9 +421,9 @@ namespace Xiangxia.Greybox.Editor
             var power = GameDatabase.Minds["power"];
             var focus = GameDatabase.Minds["focus"];
 
-            var plain = DamageDensity.EvaluateMultiplier(sword, slash, null);
-            var withPower = DamageDensity.EvaluateMultiplier(sword, slash, new[] { power });
-            var both = DamageDensity.EvaluateMultiplier(sword, slash, new[] { power, focus });
+            var plain = DamageDensity.Evaluate(sword, slash, null);
+            var withPower = DamageDensity.Evaluate(sword, slash, new[] { power });
+            var both = DamageDensity.Evaluate(sword, slash, new[] { power, focus });
 
             Check("倍率模式无加成=武器×招式", Mathf.Approximately(plain.EffectiveDamage, 10f),
                 $"实际 {plain.EffectiveDamage:F1}");
@@ -432,14 +432,30 @@ namespace Xiangxia.Greybox.Editor
             Check("倍率模式心法增伤", withPower.EffectiveDamage > plain.EffectiveDamage,
                 $"{plain.EffectiveDamage:F1} → {withPower.EffectiveDamage:F1}");
 
-            var levelBoost = DamageDensity.EvaluateMultiplier(sword, slash, null, 1.5f, 1.2f);
+            var levelBoost = DamageDensity.Evaluate(sword, slash, null, 1.5f, 1.2f);
             Check("功法层数倍率叠加", Mathf.Approximately(levelBoost.EffectiveDamage, 18f),
                 $"10 × 1.5 × 1.2 = {levelBoost.EffectiveDamage:F1}");
 
-            // 旧加法方法保留，供对照；游戏默认已走倍率模式
-            var legacy = DamageDensity.Evaluate(sword, slash, new[] { power, focus });
-            Check("旧加法方法保留作对照", Mathf.Approximately(legacy.EffectiveDamage, 14.5f),
-                $"(10+3+1.5)×1.0 = {legacy.EffectiveDamage:F1}");
+            // L3《同源》：全项目只允许一条伤害公式，用反射盯死，防止以后有人再塞一个重载回来。
+            int evalCount = 0;
+            foreach (var m in typeof(DamageDensity).GetMethods(BindingFlags.Static | BindingFlags.Public))
+                if (m.Name == "Evaluate") evalCount++;
+            Check("L3 只有一条伤害公式", evalCount == 1, $"DamageDensity.Evaluate 重载数 {evalCount}");
+
+            var flatField = typeof(MindDef).GetField("FlatDamageBonus");
+            Check("L3 心法没有加法字段", flatField == null,
+                flatField == null ? "只剩 DamageMultiplier" : "仍存在 FlatDamageBonus（两套口径并存）");
+
+            Check("L3 心法按倍率连乘生效",
+                Mathf.Approximately(both.EffectiveDamage, plain.EffectiveDamage * 1.25f * 1.12f),
+                $"{plain.EffectiveDamage:F2} × 1.25 × 1.12 = {both.EffectiveDamage:F2}");
+
+            // HUD 显示的劲压与实际用于破坏的是同一个 Result：拿同一次结算的 Density 去比坚度，
+            // 不允许「显示一个数、判定另一个数」。
+            var sameResult = DamageDensity.Evaluate(sword, slash, new[] { power });
+            Check("L3 HUD 劲压即结算劲压",
+                Mathf.Approximately(sameResult.Density, sameResult.EffectiveDamage / sameResult.Area),
+                $"劲压 {sameResult.Density:F2} = {sameResult.EffectiveDamage:F1}/{sameResult.Area:F0}");
         }
 
         private static void TestCategoryMatching()
@@ -650,8 +666,8 @@ namespace Xiangxia.Greybox.Editor
             var sword = GameDatabase.Weapons["sword"];
             var slash = GameDatabase.Moves["slashi"];
             var minds = new[] { GameDatabase.Minds["power"], GameDatabase.Minds["focus"] };
-            var lv0 = DamageDensity.EvaluateMultiplier(sword, slash, minds, m0);
-            var lv9 = DamageDensity.EvaluateMultiplier(sword, slash, minds, m9);
+            var lv0 = DamageDensity.Evaluate(sword, slash, minds, m0);
+            var lv9 = DamageDensity.Evaluate(sword, slash, minds, m9);
             Check("功法层数放大伤害", lv9.EffectiveDamage > lv0.EffectiveDamage * 1.5f,
                 $"0层 {lv0.EffectiveDamage:F1} → 9层 {lv9.EffectiveDamage:F1}");
         }
@@ -664,13 +680,13 @@ namespace Xiangxia.Greybox.Editor
             var pierce = GameDatabase.Moves["pierce"];
             var minds = new[] { GameDatabase.Minds["power"], GameDatabase.Minds["focus"] };
 
-            var slashR = DamageDensity.EvaluateMultiplier(sword, slash, minds, 1f);
+            var slashR = DamageDensity.Evaluate(sword, slash, minds, 1f);
             Check("倍率默认横斩破土", DamageDensity.CanBreak(slashR, DestructibleTerrain.SoilHardness),
                 $"劲压 {slashR.Density:F1} vs 土 {DestructibleTerrain.SoilHardness}");
             Check("倍率默认横斩不破金铁", !DamageDensity.CanBreak(slashR, DestructibleTerrain.MetalHardness),
                 $"劲压 {slashR.Density:F1} vs 金铁 {DestructibleTerrain.MetalHardness}");
 
-            var pierceR = DamageDensity.EvaluateMultiplier(sword, pierce, minds, 1f);
+            var pierceR = DamageDensity.Evaluate(sword, pierce, minds, 1f);
             Check("倍率默认刺击破金铁", DamageDensity.CanBreak(pierceR, DestructibleTerrain.MetalHardness),
                 $"劲压 {pierceR.Density:F1} vs 金铁 {DestructibleTerrain.MetalHardness}");
         }

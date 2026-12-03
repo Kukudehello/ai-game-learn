@@ -624,7 +624,7 @@ namespace Xiangxia.Greybox
             }
 
             float levelMult = state != null ? CultivationSystem.TotalMultiplier(state.Level) : 1f;
-            var density = DamageDensity.EvaluateMultiplier(weapon, move, minds.ToArray(), conflictPenalty, levelMult);
+            var density = DamageDensity.Evaluate(weapon, move, minds.ToArray(), conflictPenalty, levelMult);
 
             int groundY = _particleTerrain == null ? 0 : ParticleTerrain.GroundY;
             var impactCell = ParticleTerrain.ImpactCell(_player.GridX, _player.GridY,

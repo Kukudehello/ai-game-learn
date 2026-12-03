@@ -26,40 +26,14 @@ namespace Xiangxia.Greybox
             public bool CanBreak;
         }
 
-        public static Result Evaluate(WeaponDef weapon, MoveDef move, MindDef[] minds)
-        {
-            float flatBonus = 0f;
-            int areaDelta = 0;
-            if (minds != null)
-                foreach (var m in minds)
-                {
-                    if (m == null) continue;
-                    flatBonus += m.FlatDamageBonus;   // 心法加法叠加
-                    areaDelta += m.AreaDelta;         // 缩面积心法提高劲压
-                }
-
-            float damage = (weapon.BaseDamage + flatBonus) * move.DamageMultiplier;
-            float area = Mathf.Max((float)move.CoverCells + areaDelta, MinArea);
-            float density = damage / area;
-
-            return new Result
-            {
-                EffectiveDamage = damage,
-                Area = area,
-                Density = density,
-                CanBreak = false // 由调用方按地形坚度判定
-            };
-        }
-
-        public static bool CanBreak(Result r, float terrainHardness)
-        {
-            return r.Density >= terrainHardness;
-        }
-
-        // 倍率模式（策划书 v0.5 伤害构成，暂不切默认）：
-        // 武器给基础攻击力，招式/心法/功法层数只给倍率。心法倍率连乘，不是加法。
-        // artBookMultiplier/levelMultiplier 预留给功法层和 3/6/9 强化节点，当前传 1f。
-        public static Result EvaluateMultiplier(WeaponDef weapon, MoveDef move, MindDef[] minds,
+        // L3《同源》：全项目**只有这一个**伤害公式。
+        // 武器给基础，招式/心法/功法层数只给倍率；心法之间连乘，不是加法。
+        //
+        // 为什么删掉旧的加法版本：两套口径并存时，HUD 可以显示一套、结算走另一套，
+        // 数值一改就打架，而且没人说得清哪个是准的。加法版留着「供对照」的代价
+        // 是以后每次改数值都要想「另一条路会不会被谁用上」——不值得。
+        // 现在只有一个实现，`GreyboxSelfTest` 用反射盯着它（见「只有一条伤害公式」断言）。
+        public static Result Evaluate(WeaponDef weapon, MoveDef move, MindDef[] minds,
             float artBookMultiplier = 1f, float levelMultiplier = 1f)
         {
             float mindMult = 1f;
@@ -68,8 +42,8 @@ namespace Xiangxia.Greybox
                 foreach (var m in minds)
                 {
                     if (m == null) continue;
-                    mindMult *= m.DamageMultiplier;  // 连乘，体现倍率叠加
-                    areaDelta += m.AreaDelta;
+                    mindMult *= m.DamageMultiplier;   // 连乘，体现倍率叠加
+                    areaDelta += m.AreaDelta;         // 缩面积心法提高劲压
                 }
 
             float damage = weapon.BaseDamage * move.DamageMultiplier * mindMult
@@ -81,8 +55,13 @@ namespace Xiangxia.Greybox
                 EffectiveDamage = damage,
                 Area = area,
                 Density = damage / area,
-                CanBreak = false
+                CanBreak = false // 由调用方按地形坚度判定
             };
+        }
+
+        public static bool CanBreak(Result r, float terrainHardness)
+        {
+            return r.Density >= terrainHardness;
         }
     }
 }

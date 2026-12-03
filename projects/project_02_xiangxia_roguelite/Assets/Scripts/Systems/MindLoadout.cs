@@ -74,7 +74,7 @@ namespace Xiangxia.Greybox
             _book.Clear();
         }
 
-        // 功法槽里生效的心法，喂给 DamageDensity.EvaluateMultiplier。
+        // 功法槽里生效的心法，喂给 DamageDensity.Evaluate（唯一口径）。
         public List<MindDef> BookMinds()
         {
             var result = new List<MindDef>();
