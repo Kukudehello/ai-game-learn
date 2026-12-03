@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.33（水平攻击打身体行 + 轨迹同平面）===",
+                "=== 灰盒逻辑自测 v0.34（L1 通脉：敌人跨 1 格台阶与坑）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -733,6 +733,23 @@ namespace Xiangxia.Greybox.Editor
             return n;
         }
 
+        // 直接改地形某一格（自测造地形用，绕开 ApplyImpact 的威力判定）。
+        // 后面 L5 的端到端剧本也会用它搭场景，所以放在公共区。
+        private static void SetTerrainCell(ParticleTerrain terrain, int worldX, int worldY,
+            ParticleSandbox.Particle particle)
+        {
+            if (terrain == null || particle == null) return;
+            var f = typeof(ParticleTerrain).GetField("_grid",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            var g = f == null ? null : f.GetValue(terrain);
+            var set = g == null ? null : g.GetType().GetMethod("Set");
+            if (set == null) return;
+            set.Invoke(g, new object[]
+            {
+                worldX, ParticleTerrain.WorldToGridY(worldY, terrain.Height), particle
+            });
+        }
+
         private static int CountKind(ParticleSandbox.ParticleGrid g, ParticleSandbox.ParticleKind kind)
         {
             int n = 0;
@@ -1209,8 +1226,10 @@ namespace Xiangxia.Greybox.Editor
             // 结果挖空敌人脚下它会原地浮空、还能穿实体格——这条是补齐另一半。
             Check("敌人步进：同高度可前进",
                 !EnemyController.ShouldStopAtStep(6f, 6f, false), "平地");
-            Check("敌人步进：台阶太高停住",
-                EnemyController.ShouldStopAtStep(6f, 7f, false), "高 1 格不翻越");
+            Check("敌人步进：高 1 格可翻越（L1）",
+                !EnemyController.ShouldStopAtStep(6f, 7f, false), "MaxStepUp=1 格");
+            Check("敌人步进：高 2 格停住",
+                EnemyController.ShouldStopAtStep(6f, 8f, false), "2 格墙仍当墙");
             Check("敌人步进：深坑停住",
                 EnemyController.ShouldStopAtStep(6f, 4f, false), "深 2 格不跳下");
             Check("敌人步进：浅坑可走",
@@ -1249,6 +1268,78 @@ namespace Xiangxia.Greybox.Editor
                 $"y={eGo.transform.position.y:F2}，期望 {expectEnemyY:F2}");
             UnityEngine.Object.DestroyImmediate(eGo);
             UnityEngine.Object.DestroyImmediate(eTerrainGo);
+
+            // ===== L1《通脉》：跨 1 格台阶 / 跨 1 格坑 / 不跨 3 格深坑 / 挖坑后仍能走过去 =====
+            // 这一组的用意只有一个：玩家挖出来的地形不能把敌人永久隔开，否则永远清不了场。
+            var l1Go = new GameObject("L1ProbeTerrain");
+            var l1 = l1Go.AddComponent<ParticleTerrain>();
+            l1.Generate(20, 12);
+
+            // 1 格台阶：x=6 抬高一格，其余平地。
+            SetTerrainCell(l1, 6, ParticleTerrain.GroundY, ParticleSandbox.Particle.Soil());
+            var stepGo = new GameObject("L1StepEnemy");
+            var stepEnemy = stepGo.AddComponent<EnemyController>();
+            stepEnemy.Init("enemy_clay", null, l1);
+            stepGo.transform.position = new Vector3(5f, ParticleTerrain.StandingY, 0f);
+            float yBeforeStep = stepGo.transform.position.y;
+            bool steppedUp = stepEnemy.TryStepToward(0.5f);
+            Check("L1 敌人能跨 1 格台阶", steppedUp && stepGo.transform.position.y > yBeforeStep + 0.5f,
+                $"stepped={steppedUp} y {yBeforeStep:F2}→{stepGo.transform.position.y:F2}");
+
+            // 同一列再加一层就是 2 格墙，必须仍然过不去（不做攀爬）。
+            SetTerrainCell(l1, 6, ParticleTerrain.GroundY + 1, ParticleSandbox.Particle.Soil());
+            var wallGo = new GameObject("L1WallEnemy");
+            var wallEnemy = wallGo.AddComponent<EnemyController>();
+            wallEnemy.Init("enemy_clay", null, l1);
+            wallGo.transform.position = new Vector3(5f, ParticleTerrain.StandingY, 0f);
+            bool wallStepped = wallEnemy.TryStepToward(0.5f);
+            Check("L1 敌人不翻 2 格墙", !wallStepped, $"stepped={wallStepped}");
+            UnityEngine.Object.DestroyImmediate(stepGo);
+            UnityEngine.Object.DestroyImmediate(wallGo);
+
+            // 1 格坑：能下去、也能再爬上来，最后走到坑对面。
+            var l1PitGo = new GameObject("L1PitTerrain");
+            var l1Pit = l1PitGo.AddComponent<ParticleTerrain>();
+            l1Pit.Generate(20, 12);
+            SetTerrainCell(l1Pit, 6, ParticleTerrain.GroundY - 1, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Empty));
+            var crossGo = new GameObject("L1CrossEnemy");
+            var crossEnemy = crossGo.AddComponent<EnemyController>();
+            crossEnemy.Init("enemy_clay", null, l1Pit);
+            crossGo.transform.position = new Vector3(5f, ParticleTerrain.StandingY, 0f);
+            bool dropped = crossEnemy.TryStepToward(1f);
+            float yAfterDropStep = crossGo.transform.position.y;
+            for (int i = 0; i < 40; i++) crossEnemy.StepVertical(0.016f);
+            float yInPit = crossGo.transform.position.y;
+            bool crossedOut = false;
+            for (int i = 0; i < 60 && !crossedOut; i++)
+            {
+                crossEnemy.TryStepToward(0.2f);
+                crossEnemy.StepVertical(0.016f);
+                crossedOut = crossGo.transform.position.x > 7.4f &&
+                             crossGo.transform.position.y > ParticleTerrain.StandingY - 0.05f;
+            }
+            Check("L1 敌人能跨 1 格坑（下去再上来）",
+                dropped && yAfterDropStep > ParticleTerrain.StandingY - 0.05f &&
+                yInPit < ParticleTerrain.StandingY - 0.5f && crossedOut,
+                $"下坑 x={crossGo.transform.position.x:F2} y {yAfterDropStep:F2}→{yInPit:F2}→{crossGo.transform.position.y:F2}");
+            UnityEngine.Object.DestroyImmediate(crossGo);
+            UnityEngine.Object.DestroyImmediate(l1PitGo);
+
+            // 3 格深坑：仍然停步，不做跳台与寻路。
+            var l1DeepGo = new GameObject("L1DeepPitTerrain");
+            var l1Deep = l1DeepGo.AddComponent<ParticleTerrain>();
+            l1Deep.Generate(20, 12);
+            for (int k = 0; k < 3; k++)
+                SetTerrainCell(l1Deep, 6, ParticleTerrain.GroundY - 1 - k, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Empty));
+            var deepGo = new GameObject("L1DeepEnemy");
+            var deepEnemy = deepGo.AddComponent<EnemyController>();
+            deepEnemy.Init("enemy_clay", null, l1Deep);
+            deepGo.transform.position = new Vector3(5f, ParticleTerrain.StandingY, 0f);
+            bool deepStepped = deepEnemy.TryStepToward(1f);
+            Check("L1 敌人不跨 3 格深坑", !deepStepped, $"stepped={deepStepped}");
+            UnityEngine.Object.DestroyImmediate(deepGo);
+            UnityEngine.Object.DestroyImmediate(l1DeepGo);
+            UnityEngine.Object.DestroyImmediate(l1Go);
 
             // 背景平台：房顶/墙顶可踩，树干不可站；房屋仍不做横向碰撞。
             var platformField = new BackgroundProps.PropField();

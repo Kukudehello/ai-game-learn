@@ -19,8 +19,10 @@ namespace Xiangxia.Greybox
         public float Gravity = 20f;
         // 前方落差超过这个格数就当坑，敌人不跳下去（灰盒不做跳台与寻路）。
         public const float MaxStepDown = 1.5f;
-        // 前方台阶高过这个格数就当墙，敌人不翻上去。
-        public const float MaxStepUp = 0.1f;
+        // L1《通脉》：台阶允许跨 1 格。原来是 0.1（等于一格都不敢上），
+        // 玩家随便挖一格坑就把敌人永久隔在另一边 → 永远清不了场 → 卡在关卡整局断掉。
+        // 仍不做寻路与跳跃：2 格以上照旧当墙停住。
+        public const float MaxStepUp = 1.0f;
 
         private EnemyDef _def;
         private PlayerController _target;
@@ -80,8 +82,11 @@ namespace Xiangxia.Greybox
             StepVertical(Time.deltaTime);
         }
 
-        // 纯函数：一步能不能迈出去。blocked=前方是实体格，nextSupportTop=前方落脚面高度。
-        // 台阶太高翻不上去、坑太深跳不下去——都当停步，避免敌人瞬移上墙或穿坑浮空。
+        // 纯函数：一步能不能迈出去。blocked=抬到新落脚面之后本体仍压到实体（真撞墙），
+        // nextSupportTop=前方落脚面高度。台阶太高翻不上去、坑太深跳不下去——都当停步。
+        //
+        // 注意 blocked 的判定高度必须跟着落脚面走：1 格台阶在「当前身高」上是压着的，
+        // 但抬上去之后就不压了。若拿当前身高去判，1 格台阶永远被当成墙（L1 之前就是这样）。
         public static bool ShouldStopAtStep(float footY, float nextSupportTop, bool blocked)
         {
             if (blocked) return true;
@@ -98,9 +103,27 @@ namespace Xiangxia.Greybox
             if (_terrain != null)
             {
                 nextX = Mathf.Clamp(nextX, half, _terrain.Width - 1f - half);
-                bool blocked = _terrain.OverlapsSolid(nextX, transform.position.y, half, half - 0.001f);
-                float nextTop = _terrain.SupportTopAt(nextX, half, footY + 0.06f);
+                // 往前上方找落脚面：能看到的最高值就是「抬一格」后的地面。
+                float nextTop = _terrain.SupportTopAt(nextX, half, footY + MaxStepUp + 0.06f);
+                // 只有踩在地上时才允许上台阶：正在下落时若也判「抬上去」，
+                // 敌人会像被吸上台阶一样瞬移。空中只允许平走，纵向交给重力。
+                bool climbing = _grounded && nextTop > footY + 0.06f;
+                // 抬上去之后再判会不会插进实体，才是真的撞墙。
+                float probeY = climbing ? nextTop + half : transform.position.y;
+                bool blocked = _terrain.OverlapsSolid(nextX, probeY, half, half - 0.001f);
                 if (ShouldStopAtStep(footY, nextTop, blocked)) return false;
+
+                if (climbing)
+                {
+                    // 上一格台阶：直接抬到新落脚面（灰盒不做跳跃动画）。
+                    transform.position = new Vector3(nextX, nextTop + half, transform.position.z);
+                    _vy = 0f;
+                    _grounded = true;
+                    return true;
+                }
+                // 平走或下台阶：只改 x，纵向交给 StepVertical 自然下落，不做瞬移下沉。
+                transform.position = new Vector3(nextX, transform.position.y, transform.position.z);
+                return true;
             }
             transform.position = new Vector3(nextX, transform.position.y, transform.position.z);
             return true;
