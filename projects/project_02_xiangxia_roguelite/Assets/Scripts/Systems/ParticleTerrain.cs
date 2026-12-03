@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // 主项目粒子地形适配层：把独立沙盒的 ParticleGrid 接进灰盒世界坐标。
@@ -18,6 +19,20 @@ namespace Xiangxia.Greybox
         public int LastDamaged { get; private set; }
         public int LastHardened { get; private set; }
         public int LastDents { get; private set; }
+        public int LastDebrisCleared { get; private set; }
+
+        // 场上碎屑数（只读查询），给 HUD/截图工具做数值核对用。
+        public int DebrisCount { get { return _grid == null ? 0 : _grid.CountDebris(); } }
+
+        // 碎屑所在的网格列/行，调试用。
+        public List<Vector2Int> DebrisCells()
+        {
+            var list = new List<Vector2Int>();
+            if (_grid == null) return list;
+            var cells = _grid.DebrisCells();
+            for (int i = 0; i < cells.Count; i++) list.Add(new Vector2Int(cells[i].X, cells[i].Y));
+            return list;
+        }
 
         // 每格纹理像素：4×4 里画中心缩小的方块，边缘透明，形成颗粒感；世界尺寸不变。
         public const int PixelsPerCell = 4;
@@ -40,6 +55,21 @@ namespace Xiangxia.Greybox
             int dx = facingX != 0 ? facingX : 0;
             int dy = facingY > 0 ? 1 : 0;
             return new Vector2Int(playerX + dx, playerY - 1 + dy);
+        }
+
+        // 攻击轨迹起点：必须与被破坏的格子对齐，做到「所见即所破」。
+        // 水平攻击旧版起点用玩家身体中线(y=StandingY)且 x 偏半格，轨迹浮在地面上方、
+        // 破坏却落在脚下地表行，看起来像「轨迹在上、破坏在下一行/两行」，同水平那格打不到。
+        // 改为直接用落点格心，轨迹方块与 ApplyImpact 的格子一一重合。
+        // 竖直/斜向保持原样（用户确认过朝下轨迹没问题），仍从玩家身前按朝向铺。
+        public static Vector2 TrailOrigin(float playerX, float playerY, int facingX, int facingY,
+            Vector2Int impactCell)
+        {
+            if (facingY == 0)
+                return new Vector2(impactCell.x, impactCell.y);
+            float x = playerX + (facingX != 0 ? facingX * 0.5f : 0f);
+            float y = playerY + (facingY > 0 ? 0.5f : 0f);
+            return new Vector2(x, y);
         }
 
         public static int WorldToGridY(int worldY, int height)
@@ -195,6 +225,20 @@ namespace Xiangxia.Greybox
             return moved;
         }
 
+        // 碎屑老化（Q12）：飞散约 1.4s 后消失，避免碎块长期堆积挡住地形与角色。
+        // 悬空不落的碎屑（Q08）同样到期消失，不再需要单独加滚落表现。
+        public int StepDebrisLife()
+        {
+            if (_grid == null) return 0;
+            // 只要有碎屑在场就重画：颜色是随 Age 连续变化的，这一拍没消失也必须更新，
+            // 否则淡出要到「消失那一拍」才突然出现，前 1.4 秒一直亮黄（截图实测踩过）。
+            bool hadDebris = _grid.CountDebris() > 0;
+            int removed = _grid.StepDebrisLife();
+            LastDebrisCleared = removed;
+            if (hadDebris) Refresh();
+            return removed;
+        }
+
         public float GetToughnessAtWorld(int worldX, int worldY)
         {
             if (_grid == null) return 0f;
@@ -227,7 +271,17 @@ namespace Xiangxia.Greybox
             if (p == null || p.Kind == ParticleSandbox.ParticleKind.Empty)
                 return new Color32(0, 0, 0, 0);
             if (p.Kind == ParticleSandbox.ParticleKind.Debris)
-                return new Color32(240, 200, 80, 255);
+            {
+                // 碎屑随寿命淡出（Q12）：前 1/3 保持亮黄——刚被轰飞，要看得清；
+                // 之后渐暗并在最后 1/3 把 alpha 收到 0，消失前有一帧过渡而不是硬切。
+                float lifeT = Mathf.Clamp01(p.Age / (float)ParticleSandbox.ParticleGrid.DebrisLifetime);
+                float fade = lifeT <= 0.34f ? 0f : Mathf.InverseLerp(0.34f, 1f, lifeT);
+                return new Color32(
+                    (byte)Mathf.RoundToInt(Mathf.Lerp(240f, 120f, fade)),
+                    (byte)Mathf.RoundToInt(Mathf.Lerp(200f, 96f, fade)),
+                    (byte)Mathf.RoundToInt(Mathf.Lerp(80f, 40f, fade)),
+                    (byte)Mathf.RoundToInt(Mathf.Lerp(255f, 0f, fade)));
+            }
             if (p.Kind == ParticleSandbox.ParticleKind.Soil)
                 return new Color32(115, 82, 56, 255);
             if (p.Kind == ParticleSandbox.ParticleKind.Bedrock)

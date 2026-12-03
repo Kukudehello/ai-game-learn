@@ -34,11 +34,18 @@ namespace Xiangxia.Greybox
         {
             if (_ttl <= 0f) return;
             _ttl -= Time.deltaTime;
-            if (_ttl <= 0f)
-            {
-                for (int i = 0; i < MaxCells; i++) _cells[i].enabled = false;
-                _count = 0;
-            }
+            if (_ttl <= 0f) Clear();
+        }
+
+        // 立即收掉所有轨迹方块。除了 Update 到期调用，批处理截图也要用：
+        // batchmode 下时间不推进，Update 一辈子跑不到 _ttl<=0，轨迹会一直盖在画面上，
+        // 挡住碎屑等真正要看的东西（v0.32 截图排查踩过）。
+        public void Clear()
+        {
+            _ttl = 0f;
+            _count = 0;
+            for (int i = 0; i < MaxCells; i++)
+                if (_cells[i] != null) _cells[i].enabled = false;
         }
 
         // 从 (startX,startY) 起沿方向铺 count 个小方块；用浮点坐标对齐角色真实高度，

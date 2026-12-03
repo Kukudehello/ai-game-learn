@@ -25,3 +25,6 @@ temp/
 .DS_Store
 Thumbs.db
 *.swp
+
+# 批处理自测/截图日志（本地排查用，不入库）
+projects/project_02_xiangxia_roguelite/temp_*.log

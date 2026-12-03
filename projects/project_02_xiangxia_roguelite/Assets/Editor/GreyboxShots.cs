@@ -50,6 +50,11 @@ namespace Xiangxia.Greybox.Editor
             SetField(boot, "_moveId", "slashi");
             var player = Field(boot, "_player") as PlayerController;
             var terrain = Field(boot, "_particleTerrain") as ParticleTerrain;
+            // 回归保护：BuildWorld 若用延迟 Destroy，批处理里会留下幽灵地形叠在画面上，
+            // 所有破坏痕迹被盖住（v0.32 排查 Q13 时踩过，害得前面几轮截图的「洞」其实没画出来）。
+            var allTerrains = UnityEngine.Object.FindObjectsOfType<ParticleTerrain>();
+            if (allTerrains.Length != 1)
+                Debug.LogError($"TERRAIN 场景里 ParticleTerrain 数量={allTerrains.Length}（应为 1，多出来的是幽灵地形）");
             if (player != null) Invoke(player, "SetFacing", 1, 0);
             int px0 = player == null ? 0 : player.GridX;
             Invoke(boot, "Attack");
@@ -94,8 +99,28 @@ namespace Xiangxia.Greybox.Editor
             }
 
             for (int i = 0; i < 3 && terrain != null; i++) terrain.StepGravity();
+            // 先收掉攻击轨迹：batchmode 里 Time.deltaTime=0，轨迹的 0.12s 寿命永远走不完，
+            // 会一直盖在破坏点上，04/04b/04c 三张图就会一模一样（已实测确认）。
+            var trail = Field(boot, "_attackTrail");
+            if (trail != null) Invoke(trail, "Clear");
             Update(boot);
             Capture(boot, "04_碎屑下落");
+
+            // Q12 碎屑限时消失：同一次破坏后只推进老化（不再搬动），看碎屑是否变暗淡出、到点消失。
+            // 04 图碎屑是亮黄，04b 半程应明显变暗，04c 应只剩空地形。
+            if (terrain != null)
+            {
+                Debug.Log($"DEBRIS 老化前 场上碎屑={terrain.DebrisCount}");
+                int half = ParticleSandbox.ParticleGrid.DebrisLifetime / 2;
+                for (int i = 0; i < half; i++) terrain.StepDebrisLife();
+                Debug.Log($"DEBRIS 老化半程({half}拍) 场上碎屑={terrain.DebrisCount}");
+                Update(boot);
+                Capture(boot, "04b_碎屑老化半程");
+                for (int i = 0; i < ParticleSandbox.ParticleGrid.DebrisLifetime; i++) terrain.StepDebrisLife();
+                Debug.Log($"DEBRIS 清零后 场上碎屑={terrain.DebrisCount}");
+                Update(boot);
+                Capture(boot, "04c_碎屑已消失");
+            }
 
             // 金铁逐格血条：玄木棍 + 泛击，劲压 = 12×1.0/2 = 6，正好落在金铁「下限 4 ~ 上限 12」之间。
             // 每击积累 2、同时硬化抬上限，连打 3 击仍不碎但颜色明显加深；第 4 击攒满生命 8 才碎。

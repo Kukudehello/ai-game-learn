@@ -237,9 +237,12 @@ namespace Xiangxia.Greybox
         // 重建地形与玩家（不放敌人）。开局与三选一阶段共用，选择阶段画面不空但无敌人。
         private void BuildWorld()
         {
-            if (_particleTerrain != null) Destroy(_particleTerrain.gameObject);
-            if (_player != null) Destroy(_player.gameObject);
-            foreach (var view in FindObjectsOfType<BackgroundPropView>()) Destroy(view.gameObject);
+            // Destroy 要等到本帧末尾才真正销毁。批处理截图里时间不推进、永远没有「帧末尾」，
+            // 旧地形会一直活着叠在新地形上（同为 sortingOrder 0），把破坏痕迹全盖住——
+            // 表现就是「破坏都算了，但截图看不到洞和碎屑」。非播放模式必须用 DestroyImmediate。
+            KillImmediate(_particleTerrain == null ? null : _particleTerrain.gameObject);
+            KillImmediate(_player == null ? null : _player.gameObject);
+            foreach (var view in FindObjectsOfType<BackgroundPropView>()) KillImmediate(view.gameObject);
 
             var terrainGo = new GameObject("ParticleTerrain");
             terrainGo.transform.SetParent(transform, false);
@@ -300,8 +303,17 @@ namespace Xiangxia.Greybox
         private void ClearEnemies()
         {
             foreach (var e in _enemies)
-                if (e != null) Destroy(e.gameObject);
+                if (e != null) KillImmediate(e.gameObject);
             _enemies.Clear();
+        }
+
+        // 批处理截图专用：时间不推进就不会有「帧末尾」，Destroy 的延迟销毁永远不生效，
+        // 被销毁的物体仍然参与渲染，画面与逻辑对不上。非播放模式一律立即销毁。
+        private static void KillImmediate(GameObject go)
+        {
+            if (go == null) return;
+            if (Application.isPlaying) Destroy(go);
+            else DestroyImmediate(go);
         }
 
         private void SpawnEnemies()
@@ -386,6 +398,9 @@ namespace Xiangxia.Greybox
             if (_particleTerrain != null && _gravityTimer <= 0f)
             {
                 _particleTerrain.StepGravity();
+                // 碎屑老化：同一拍推进，寿命到了就地消失（Q12）。放在重力之后，
+                // 保证刚落下的碎屑在本拍还能被画出来，不会「生下来就没了」。
+                _particleTerrain.StepDebrisLife();
                 _gravityTimer = 0.12f;
                 // 脚下方块被破坏后支撑面下降：站着时把地面高度同步给玩家，触发自然下落。
                 // 空中/闪避中不改，避免把跳跃中的角色硬拽下去。
@@ -562,16 +577,17 @@ namespace Xiangxia.Greybox
         }
 
         // 方块攻击轨迹：纯反馈，按朝向铺格；格数与招式覆盖一致，不参与任何判定。
-        // 轨迹画在角色所在高度，不是破坏点（破坏点在地面内部，会看起来像下一层）。
-        private void SpawnAttackTrail()
+        // 起点与破坏落点对齐（ParticleTerrain.TrailOrigin）：水平攻击的轨迹方块与真正被破坏的
+        // 格子一一重合，不再浮在身体中线、比地面高半格，避免「轨迹在上、破坏在下一行」的误读。
+        private void SpawnAttackTrail(int cx, int cy)
         {
             if (_attackTrail == null || _player == null) return;
             int fx = _player.FacingX;
             int fy = _player.FacingY;
-            float startX = _player.transform.position.x + (fx != 0 ? fx * 0.5f : 0f);
-            float startY = _player.transform.position.y + (fy > 0 ? 0.5f : 0f);
+            var origin = ParticleTerrain.TrailOrigin(_player.transform.position.x,
+                _player.transform.position.y, fx, fy, new Vector2Int(cx, cy));
             int count = DamageDensity.ReachCells(GameDatabase.Moves[_moveId].CoverCells);
-            _attackTrail.Show(startX, startY, fx, fy, count, GreyboxVisual.CharacterScale * 0.8f);
+            _attackTrail.Show(origin.x, origin.y, fx, fy, count, GreyboxVisual.CharacterScale * 0.8f);
         }
 
         private void Attack()
@@ -615,7 +631,7 @@ namespace Xiangxia.Greybox
                 _player.FacingX, _player.FacingY, groundY);
             int cx = impactCell.x;
             int cy = impactCell.y;
-            SpawnAttackTrail();
+            SpawnAttackTrail(cx, cy);
             int reachCells = DamageDensity.ReachCells(density.Area);
             // 所有朝向都结算地形。水平攻击的落点在前方一格、形状只向前延伸，
             // 所以不会削到玩家自己脚下；威力沿路径逐格消耗，打不穿第一格就停在那里。

@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.26（水平一格缺口 + 轨迹对齐角色）===",
+                "=== 灰盒逻辑自测 v0.32（轨迹与破坏格对齐 + 碎屑限时消失）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -767,6 +767,7 @@ namespace Xiangxia.Greybox.Editor
                 $"平均 {avgMs:F3} ms/次（上限 100ms 仅防性能灾难，非帧率目标）");
 
             // 2) 粒子守恒：反复重力步进不凭空增减粒子。
+            // v0.32 起碎屑会老化消失，所以守恒只对「重力搬动」成立；老化由 Q12 一组断言单独管。
             var cons = new ParticleSandbox.ParticleGrid(64, 48);
             for (int y = 0; y < 48; y++)
                 for (int x = 0; x < 64; x++)
@@ -840,6 +841,52 @@ namespace Xiangxia.Greybox.Editor
             int debrisAfter = CountKind(breakGrid, ParticleSandbox.ParticleKind.Debris);
             Check("破碎守恒：固体转碎屑数量相符", br.Broken == 6 && soilBefore - soilAfter == 6 && debrisAfter == 6,
                 $"碎 {br.Broken}，土 {soilBefore}→{soilAfter}，屑 {debrisAfter}");
+
+            // ===== v0.32 Q12 碎屑短暂飞散后消失 =====
+            // 老化与重力刻意分开：StepGravity 只搬动不增减（上面的守恒断言管它），
+            // StepDebrisLife 才让碎屑到期消失。两者分开才能说清是哪一侧出的问题。
+            int life = ParticleSandbox.ParticleGrid.DebrisLifetime;
+
+            var ageGrid = new ParticleSandbox.ParticleGrid(6, 6);
+            ageGrid.Set(2, 1, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris));
+            for (int i = 0; i < life - 1; i++) ageGrid.StepDebrisLife();
+            bool aliveBeforeExpiry = ageGrid.CountDebris() == 1;
+            int clearedOnExpiry = ageGrid.StepDebrisLife();
+            Check("碎屑老化：寿命内保留", aliveBeforeExpiry,
+                $"第 {life - 1} 拍仍有碎屑 {ageGrid.CountDebris() + clearedOnExpiry} 个");
+            Check("碎屑老化：达寿命即消失", clearedOnExpiry == 1 && ageGrid.CountDebris() == 0,
+                $"第 {life} 拍清除 {clearedOnExpiry} 个，剩余 {ageGrid.CountDebris()}");
+
+            // 地形绝不能被老化掉：只有 Debris 参与老化，土/金铁/基底在场 3 倍寿命后必须还在。
+            var keepGrid = new ParticleSandbox.ParticleGrid(6, 6);
+            keepGrid.Set(0, 0, ParticleSandbox.Particle.Soil());
+            keepGrid.Set(1, 0, ParticleSandbox.Particle.Metal());
+            keepGrid.Set(2, 0, ParticleSandbox.Particle.Bedrock());
+            for (int i = 0; i < life * 3; i++) keepGrid.StepDebrisLife();
+            Check("碎屑老化：地形不受影响",
+                keepGrid.At(0, 0) != null && keepGrid.At(1, 0) != null && keepGrid.At(2, 0) != null &&
+                keepGrid.At(0, 0).Kind == ParticleSandbox.ParticleKind.Soil &&
+                keepGrid.At(2, 0).Kind == ParticleSandbox.ParticleKind.Bedrock,
+                $"土/金铁/基底 3×寿命后仍在场，剩余粒子 {CountParticles(keepGrid)}");
+
+            // 悬空碎屑（Q08 碎屑悬空不落）到期同样消失，所以不必再单独做滚落/老化表现。
+            var stuckGrid = new ParticleSandbox.ParticleGrid(6, 6);
+            for (int x = 0; x < 6; x++) stuckGrid.Set(x, 5, ParticleSandbox.Particle.Bedrock());
+            stuckGrid.Set(3, 4, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris));
+            for (int i = 0; i < life; i++) { stuckGrid.StepGravity(); stuckGrid.StepDebrisLife(); }
+            Check("碎屑老化：悬空不落也会到期消失（含 Q08）", stuckGrid.CountDebris() == 0,
+                $"{life} 拍后剩余碎屑 {stuckGrid.CountDebris()} 个");
+
+            // 颜色：新碎屑亮黄，老碎屑变暗并淡出，否则「快消失了」这件事玩家看不见。
+            var freshDebris = new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris);
+            var oldDebris = new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris) { Age = life };
+            var midDebris = new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris) { Age = life / 2 };
+            var cf = ParticleTerrain.ColorFor(freshDebris);
+            var cm = ParticleTerrain.ColorFor(midDebris);
+            var co = ParticleTerrain.ColorFor(oldDebris);
+            Check("碎屑颜色随老化变暗并淡出",
+                cf.a == 255 && co.a < cm.a && co.a <= 8 && co.r < cf.r,
+                $"alpha {cf.a}→{cm.a}→{co.a}，亮度 {cf.r}→{co.r}");
 
             // ===== v0.31 逐格血条 / 威力逐格消耗 =====
             // 金属：上限 12、下限 4、生命 8。劲压 12 刚好碎第一格、余威归零，第二格必须完好。
@@ -1044,6 +1091,41 @@ namespace Xiangxia.Greybox.Editor
                 if (leftCells[i].X != 5 - i) leftForwardOnly = false;
             }
             Check("朝左攻击只向左延伸", leftForwardOnly, "覆盖 x=" + string.Join(",", lxs));
+
+            // v0.32：水平攻击「所见即所破」——轨迹起点必须等于破坏落点格心，
+            // 不能再浮在身体中线（比地表高半格）导致画面上「轨迹在上、破坏在下一行」。
+            int px0 = 10;
+            int py0 = Mathf.RoundToInt(ParticleTerrain.StandingY); // = GroundY = 6
+            var hCell = ParticleTerrain.ImpactCell(px0, py0, 1, 0, ParticleTerrain.GroundY);
+            var hOrigin = ParticleTerrain.TrailOrigin(px0, ParticleTerrain.StandingY, 1, 0, hCell);
+            Check("水平攻击落点在脚踩表面行", hCell.y == ParticleTerrain.GroundY - 1,
+                $"落点 ({hCell.x},{hCell.y})，表面行 y={ParticleTerrain.GroundY - 1}");
+            Check("水平轨迹起点与破坏格重合", Mathf.Abs(hOrigin.x - hCell.x) < 0.001f &&
+                Mathf.Abs(hOrigin.y - hCell.y) < 0.001f,
+                $"轨迹起点 ({hOrigin.x:F2},{hOrigin.y:F2}) vs 落点 ({hCell.x},{hCell.y})");
+
+            // v0.32：水平攻击只破表面行，绝不破到更下面一行（用户 Q13：破坏到轨迹下第二行）。
+            // 造一份和 Generate 同构的地形：worldY 1..5 可破表层，其余空/基底。
+            var hGrid = new ParticleSandbox.ParticleGrid(20, 12);
+            for (int k = 1; k <= ParticleTerrain.BreakableLayers; k++)
+                hGrid.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - k, 12),
+                    ParticleSandbox.Particle.Soil);
+            int hReach = DamageDensity.ReachCells(4f);
+            // 劲压 12：够连破多格土（每格消耗 2），能真实检验是否越层。
+            hGrid.ApplyImpact(hCell.x, ParticleTerrain.WorldToGridY(hCell.y, 12),
+                ParticleSandbox.DamageShape.Horizontal, hReach, 12f, 1, 0);
+            bool surfaceRowBroken = true, lowerRowIntact = true;
+            for (int i = 0; i < hReach; i++)
+            {
+                int gx = hCell.x + i;
+                if (hGrid.At(gx, ParticleTerrain.WorldToGridY(hCell.y, 12)) == null ||
+                    hGrid.At(gx, ParticleTerrain.WorldToGridY(hCell.y, 12)).IsSolid) surfaceRowBroken = false;
+                var below = hGrid.At(gx, ParticleTerrain.WorldToGridY(hCell.y - 1, 12));
+                if (below != null && !below.IsSolid) lowerRowIntact = false;
+            }
+            Check("水平攻击破表面行前方", surfaceRowBroken, $"{hReach} 格表面行");
+            Check("水平攻击不破下面一行（Q13）", lowerRowIntact,
+                $"表面行 worldY={hCell.y}，检查下一行 worldY={hCell.y - 1} 仍实心");
 
             // 朝下实际挖：从地表第一行往下连续碎一列，而不是把一整排削平。
             var colGrid = new ParticleSandbox.ParticleGrid(20, 12);

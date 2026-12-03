@@ -21,6 +21,7 @@ namespace ParticleSandbox
         public float Damage;         // 已积累伤害，达到 Life 即碎
         public float Life;           // 血条长度 = 初始(上限-下限)；硬化不改它，否则永远砸不烂
         public int DentCount;        // 凹陷次数，每 3 次视作表层碎裂一次
+        public int Age;              // 碎屑已存活的重力步数（Q12：飞散一段时间后消失）；地形粒子恒为 0
 
         public Particle(ParticleKind kind, float toughness = 0f, float rate = 0f, float cap = 0f,
             float minImpact = 0f, float life = -1f)
@@ -304,6 +305,59 @@ namespace ParticleSandbox
             var p = At(fromX, fromY);
             Set(fromX, fromY, null);
             Set(toX, toY, p);
+        }
+
+        // 碎屑寿命（重力步数）。12 步 × 0.12s/步 ≈ 1.4s，够看清飞散与落定，
+        // 又不会长期堆积挡住地形。Q12 用户选定「短暂飞散后消失」。
+        public const int DebrisLifetime = 12;
+
+        // 碎屑老化：只对 Debris 生效，到期置空。地形/基底不受影响，不会被「老化掉」。
+        // 与 StepGravity 分开是刻意的：重力只搬动、不增减粒子，老化才减粒子，
+        // 这样两侧各自可独立断言，不会因为混在一起而说不清失败原因。
+        // 返回本次消失的碎屑数。
+        public int StepDebrisLife(int lifetime = DebrisLifetime)
+        {
+            if (lifetime <= 0) return 0;
+            int removed = 0;
+            for (int y = 0; y < Height; y++)
+            {
+                for (int x = 0; x < Width; x++)
+                {
+                    var p = At(x, y);
+                    if (p == null || p.Kind != ParticleKind.Debris) continue;
+                    p.Age++;
+                    if (p.Age < lifetime) continue;
+                    Set(x, y, null);
+                    removed++;
+                }
+            }
+            return removed;
+        }
+
+        // 当前场上碎屑数，供 HUD 与自测读数。
+        public int CountDebris()
+        {
+            int n = 0;
+            for (int y = 0; y < Height; y++)
+                for (int x = 0; x < Width; x++)
+                {
+                    var p = At(x, y);
+                    if (p != null && p.Kind == ParticleKind.Debris) n++;
+                }
+            return n;
+        }
+
+        // 碎屑所在格（网格坐标），调试/截图核对用。
+        public List<Coord> DebrisCells()
+        {
+            var list = new List<Coord>();
+            for (int y = 0; y < Height; y++)
+                for (int x = 0; x < Width; x++)
+                {
+                    var p = At(x, y);
+                    if (p != null && p.Kind == ParticleKind.Debris) list.Add(new Coord(x, y));
+                }
+            return list;
         }
     }
 }
