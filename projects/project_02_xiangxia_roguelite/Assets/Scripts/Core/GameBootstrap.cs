@@ -178,7 +178,10 @@ namespace Xiangxia.Greybox
         {
             ClearEnemies();
             if (resetCultivation) ResetCultivation();
-            _kills = 0;
+            // 击杀是「本局」计数，只在开新局/死亡重生时归零。
+            // 进下一层走 StartRun(false)，不能顺手清零——否则 HUD 与通关结算里的
+            // 「本局击杀」永远只有最后一层的数（L5 剧本自测跑出来是 6 而不是 23）。
+            if (resetCultivation) _kills = 0;
             _cleared = false;
             _victory = false;
             _lastCombat = "";
@@ -942,7 +945,7 @@ namespace Xiangxia.Greybox
 
             string controls = "【操作】\n" + HudControls();
 
-            string text = "仙侠横板 roguelite 灰盒 v0.37\n" +
+            string text = "仙侠横板 roguelite 灰盒 v0.38\n" +
                 "──────────────────────\n" +
                 state + "\n" + hit + "\n" + run + "\n" + controls;
 

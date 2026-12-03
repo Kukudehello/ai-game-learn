@@ -43,6 +43,7 @@ namespace Xiangxia.Greybox.Editor
             TestPreservationVisibility();
             TestOfferChoiceFlow();
             TestHudLayout();
+            TestFullRunScript();
             TestCultivation();
             TestCultivationMultiplier();
             TestDefaultModeAcceptance();
@@ -53,7 +54,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.37（L4 明牌：HUD 三块分层）===",
+                "=== 灰盒逻辑自测 v0.38（L5 成局：整局跑进批处理）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -498,6 +499,99 @@ namespace Xiangxia.Greybox.Editor
                 "选择阶段的提示必须消失");
             Check("L4 本击块直接读劲压", battle.Contains("劲压"),
                 "劲压要在【本击】块里，不用在长句里找");
+
+            UnityEngine.Object.DestroyImmediate(bootGo);
+        }
+
+
+        // L5《成局》：把「三选一 → 清 5 层 → 通关 → 死亡重生」整条链路跑进批处理。
+        // 目的不是验数值，而是验「整局会不会断」——任何一步没接上，这条脚本立刻红，
+        // 不用再靠人工从头玩一遍去发现。攻击走真实的 Attack()，不直接扣血，避免绕过命中与击杀结算。
+        private static void TestFullRunScript()
+        {
+            var bootGo = new GameObject("RunScriptBoot");
+            var boot = bootGo.AddComponent<GameBootstrap>();
+            var t = boot.GetType();
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            var update = t.GetMethod("Update", F);
+            var attack = t.GetMethod("Attack", F);
+            var advance = t.GetMethod("AdvanceLevel", F);
+            var aliveEnemies = t.GetMethod("AliveEnemies", F);
+
+            t.GetMethod("Start", F).Invoke(boot, null);
+            bool startChoosing = (bool)t.GetField("_choosing", F).GetValue(boot);
+            Check("L5 整局：开局进三选一", startChoosing, "Start 后应处于选择阶段");
+
+            t.GetMethod("ConfirmOffer", F).Invoke(boot, new object[] { 0 });
+            // 注意：AdvanceLevel 内部会 StartRun(false) 重建世界，玩家与敌人都换新对象。
+            // 所以每一层都要重新取引用，不能只取一次（第一版就是这里炸的 MissingReference）。
+            PlayerController player = null;
+            List<EnemyController> enemies = null;
+
+            var path = new List<string>();
+            bool orderOk = true, allCleared = true;
+            int totalKills = 0;
+            string stuckAt = "";
+
+            for (int stage = 0; stage < 5; stage++)
+            {
+                player = t.GetField("_player", F).GetValue(boot) as PlayerController;
+                enemies = t.GetField("_enemies", F).GetValue(boot) as List<EnemyController>;
+                int lvIdx = (int)t.GetField("_levelIndex", F).GetValue(boot);
+                if (lvIdx != stage) orderOk = false;
+                var def = LevelSystem.Get(lvIdx);
+                path.Add(def == null ? "?" : def.Name);
+
+                int guard = 0, lastAlive = -1, noProgress = 0;
+                while ((int)aliveEnemies.Invoke(boot, null) > 0 && guard++ < 800)
+                {
+                    int aliveNow = (int)aliveEnemies.Invoke(boot, null);
+                    if (aliveNow == lastAlive) noProgress++; else { noProgress = 0; lastAlive = aliveNow; }
+                    if (noProgress > 60) { stuckAt = $"第 {stage + 1} 层，剩 {aliveNow} 只打不死"; break; }
+
+                    foreach (var e in enemies)
+                    {
+                        if (e == null || e.IsDead) continue;
+                        // 挪到身前 0.3 格：竖列/点/圆形/横条的横向容差都覆盖得住，
+                        // 这样无论当前功法配的是哪把武器、哪个招式，Attack 都能真实命中。
+                        e.transform.position = new Vector3(
+                            player.transform.position.x + 0.3f * player.FacingX,
+                            player.transform.position.y, -1f);
+                        attack.Invoke(boot, null);
+                        break;
+                    }
+                    update.Invoke(boot, null);
+                }
+                if ((int)aliveEnemies.Invoke(boot, null) > 0) allCleared = false;
+                update.Invoke(boot, null);
+
+                bool cleared = (bool)t.GetField("_cleared", F).GetValue(boot);
+                if (!cleared) allCleared = false;
+
+                if (stage < 4) advance.Invoke(boot, null);
+            }
+
+            totalKills = (int)t.GetField("_kills", F).GetValue(boot);
+            bool victory = (bool)t.GetField("_victory", F).GetValue(boot);
+
+            Check("L5 整局：五层按序推进", orderOk, "路径 " + string.Join("→", path));
+            Check("L5 整局：每层都能清场", allCleared, stuckAt == "" ? "五层全部清空" : stuckAt);
+            Check("L5 整局：击杀总数对得上", totalKills == 23,
+                $"击杀 {totalKills}，五层应为 3+4+5+5+6=23");
+            Check("L5 整局：天宫清场即通关", victory, $"victory={victory}");
+
+            // 死亡 → 重生：把血量打到 0，Update 应自动结算并回到三选一。
+            player = t.GetField("_player", F).GetValue(boot) as PlayerController;
+            int deathsBefore = (int)t.GetField("_deaths", F).GetValue(boot);
+            var hpBacking = typeof(PlayerController).GetField("<Hp>k__BackingField", F);
+            if (hpBacking != null) hpBacking.SetValue(player, 0f);
+            update.Invoke(boot, null);
+            bool backToChoice = (bool)t.GetField("_choosing", F).GetValue(boot);
+            int deathsAfter = (int)t.GetField("_deaths", F).GetValue(boot);
+            Check("L5 整局：死亡后回到三选一",
+                backToChoice && deathsAfter == deathsBefore + 1,
+                $"死亡计数 {deathsBefore}→{deathsAfter}，选择阶段={backToChoice}");
 
             UnityEngine.Object.DestroyImmediate(bootGo);
         }
