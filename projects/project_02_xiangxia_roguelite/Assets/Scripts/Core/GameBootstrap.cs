@@ -38,6 +38,7 @@ namespace Xiangxia.Greybox
         private string _moveId = "slashi";
         private int _deaths;
         private int _lastBroken;
+        private int _lastDamaged;   // 本次没打碎但积累伤害的格数
         private int _lastHardened;
         private int _lastDents;
         private string _lastResult = "";
@@ -616,19 +617,19 @@ namespace Xiangxia.Greybox
             int cy = impactCell.y;
             SpawnAttackTrail();
             int reachCells = DamageDensity.ReachCells(density.Area);
-            // 水平攻击只打敌人/轨迹，不再往脚下地表格写破坏；朝下/斜下才挖地形。
-            // 这样站在地表横扫不会把面前地板削掉，玩家要挖洞必须明确朝下。
-            bool breaksTerrain = ParticleTerrain.AttackBreaksTerrain(_player.FacingY);
-            int terrainCells = breaksTerrain ? reachCells : 0;
-            var particleResult = (breaksTerrain && _particleTerrain != null)
+            // 所有朝向都结算地形。水平攻击的落点在前方一格、形状只向前延伸，
+            // 所以不会削到玩家自己脚下；威力沿路径逐格消耗，打不穿第一格就停在那里。
+            int terrainCells = reachCells;
+            var particleResult = _particleTerrain != null
                 ? _particleTerrain.ApplyImpact(cx, cy, density.Density, move.Shape, terrainCells,
                     _player.FacingX, _player.FacingY)
                 : new ParticleSandbox.ImpactResult();
             _lastBroken = particleResult.Broken;
+            _lastDamaged = particleResult.Damaged;
             _lastHardened = particleResult.Hardened;
             _lastDents = particleResult.Dents;
-            bool soilBreak = breaksTerrain && density.Density >= ParticleSandbox.Particle.Soil().Toughness;
-            bool metalBreak = breaksTerrain && density.Density >= ParticleSandbox.Particle.Metal().Toughness;
+            bool soilBreak = density.Density >= ParticleSandbox.Particle.Soil().Toughness;
+            bool metalBreak = density.Density >= ParticleSandbox.Particle.Metal().Toughness;
 
             // 背景物件：按角色位置与招式覆盖_radius 判定波及，纯视觉反馈。
             string propInfo = "";
@@ -674,7 +675,7 @@ namespace Xiangxia.Greybox
             }
 
             // 信息分层：破坏/伤害留在结果行，命中与击杀单独一行，避免一行塞满看不过来。
-            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken} 硬化 {_lastHardened} 凹陷 {_lastDents}{propInfo}{levelInfo}";
+            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken} 积累 {_lastDamaged} 硬化 {_lastHardened} 凹陷 {_lastDents}{propInfo}{levelInfo}";
             _lastCombat = enemyHits > 0
                 ? $"命中 {enemyHits} 敌 杀 {enemyKills} 得经验 {killExp:F0} | 剩余敌 {AliveEnemies()}"
                 : $"未命中敌人 | 剩余敌 {AliveEnemies()}";
@@ -883,7 +884,7 @@ namespace Xiangxia.Greybox
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
             string text =
-                "仙侠横板 roguelite 灰盒 v0.30（破坏形状随朝向旋转）\n" +
+                "仙侠横板 roguelite 灰盒 v0.31（逐格血条 + 威力逐格消耗）\n" +
                 "==============================\n" +
                 $"地形: 粒子物理（表层 {ParticleTerrain.BreakableLayers} 行可破 + 实心基底）\n" +
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +
@@ -897,7 +898,7 @@ namespace Xiangxia.Greybox
                 _cultivationFeedback + "\n" +
                 $"本局: {_runStatus}\n" +
                 (string.IsNullOrEmpty(_notice) ? "" : $"★ {_notice}\n") +
-                $"破坏: 碎块 {_lastBroken} | 硬化 {_lastHardened} | 凹陷 {_lastDents}\n" +
+                $"破坏: 碎块 {_lastBroken} | 积累 {_lastDamaged} | 硬化 {_lastHardened} | 凹陷 {_lastDents}\n" +
                 (string.IsNullOrEmpty(_propStateLine) ? "" : _propStateLine + "\n") +
                 "\n操作:\n" +
                 "  ← → / A D   移动（改变朝向）\n" +

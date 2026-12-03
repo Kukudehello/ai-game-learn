@@ -41,19 +41,27 @@ namespace Xiangxia.Greybox.Editor
             Update(boot);
             Capture(boot, "01_初始画面");
 
-            // 水平攻击：剑+横斩向右，确认不再挖脚下地板（HUD 碎块 0，地面完整）。
+            // 水平攻击：剑+横斩向右。v0.31 起会打前方一格（不再像 v0.28 那样一律跳过），
+            // 但覆盖形状只向攻击方向延伸，玩家自己脚下那列必须完好。
             // 必须用正规 SelectWeapon/SelectMoveSlot：直接改字段会绕过 ValidateMove，
             // 类别不匹配时 Attack 直接返回「释放失败」，导出一张空图（Q09 老坑）。
             Invoke(boot, "SelectWeapon", "sword");
             Invoke(boot, "SelectMoveSlot", 0);
             SetField(boot, "_moveId", "slashi");
             var player = Field(boot, "_player") as PlayerController;
+            var terrain = Field(boot, "_particleTerrain") as ParticleTerrain;
             if (player != null) Invoke(player, "SetFacing", 1, 0);
+            int px0 = player == null ? 0 : player.GridX;
             Invoke(boot, "Attack");
             Update(boot);
-            Capture(boot, "02_水平攻击不挖地");
-
-            var terrain = Field(boot, "_particleTerrain") as ParticleTerrain;
+            if (terrain != null)
+            {
+                bool underIntact = terrain.IsSolidAt(px0, ParticleTerrain.GroundY - 1);
+                bool aheadBroken = !terrain.IsSolidAt(px0 + 1, ParticleTerrain.GroundY - 1);
+                Debug.Log($"HORIZONTAL 玩家x={px0} 脚下完好={underIntact} 前方已破={aheadBroken} " +
+                    $"碎={Field(boot, "_lastBroken")} 积累={Field(boot, "_lastDamaged")}");
+            }
+            Capture(boot, "02_水平攻击打前方");
 
             // 朝下破土：先把角色放到 x=12 纯土层（避开 x=5 金属带），朝下单镐。
             if (player != null)
@@ -89,14 +97,56 @@ namespace Xiangxia.Greybox.Editor
             Update(boot);
             Capture(boot, "04_碎屑下落");
 
-            // 金铁硬化/凹陷：站到 x=5 金属带正上方，朝下连打 6 次（密度 2.5 < 金铁 12，只硬化不碎）。
+            // 金铁逐格血条：玄木棍 + 泛击，劲压 = 12×1.0/2 = 6，正好落在金铁「下限 4 ~ 上限 12」之间。
+            // 每击积累 2、同时硬化抬上限，连打 3 击仍不碎但颜色明显加深；第 4 击攒满生命 8 才碎。
             if (player != null)
                 player.transform.position = new Vector3(5f, ParticleTerrain.StandingY, -1f);
+            Invoke(boot, "SelectWeapon", "staff");
+            SetField(boot, "_moveId", "basic");
+            Invoke(boot, "ValidateMove");
             if (player != null) Invoke(player, "SetFacing", 0, -1);
-            for (int i = 0; i < 6; i++) Invoke(boot, "Attack");
+            // 拉到 3 倍特写：全图上金铁只占几像素，色差看不出来，特写才验得动「颜色加深」。
+            var ironCam = Camera.main;
+            if (ironCam != null)
+            {
+                ironCam.orthographicSize = 3f;
+                ironCam.transform.position = new Vector3(5f, ParticleTerrain.GroundY - 0.9f, -10f);
+            }
+            Invoke(boot, "Attack");
             Update(boot);
+            Debug.Log($"IRON_STAGE 1击 碎={Field(boot, "_lastBroken")} 积累={Field(boot, "_lastDamaged")} " +
+                $"硬化={Field(boot, "_lastHardened")} | {Field(boot, "_lastResult")}");
             LogMetals(terrain);
-            Capture(boot, "05_金铁硬化凹陷");
+            LogPixel(terrain, 5, ParticleTerrain.GroundY - 1, "IRON_PX 1击");
+            Capture(boot, "05_金铁积累硬化");
+
+            // 第 2 击：血条再涨一截（累计 7/8），颜色更深但仍未碎。
+            Invoke(boot, "Attack");
+            Update(boot);
+            Debug.Log($"IRON_STAGE 2击 碎={Field(boot, "_lastBroken")} 积累={Field(boot, "_lastDamaged")} " +
+                $"硬化={Field(boot, "_lastHardened")}");
+            LogMetals(terrain);
+            LogPixel(terrain, 5, ParticleTerrain.GroundY - 1, "IRON_PX 2击");
+            Capture(boot, "05b_金铁持续加深");
+
+            // 第 3 击：血条攒满 8，这一击直接碎。
+            Invoke(boot, "Attack");
+            Update(boot);
+            Debug.Log($"IRON_STAGE 3击 碎={Field(boot, "_lastBroken")} 积累={Field(boot, "_lastDamaged")} " +
+                $"硬化={Field(boot, "_lastHardened")} | {Field(boot, "_lastResult")}");
+            if (terrain != null)
+                Debug.Log($"IRON_CELL x=5 实心={terrain.IsSolidAt(5, ParticleTerrain.GroundY - 1)} " +
+                    $"韧性={terrain.GetToughnessAtWorld(5, ParticleTerrain.GroundY - 1)} " +
+                    $"玩家格=({player.GridX},{player.GridY})");
+            LogMetals(terrain);
+            LogPixel(terrain, 5, ParticleTerrain.GroundY - 1, "IRON_PX 3击");
+            Capture(boot, "05c_金铁打穿");
+
+            if (ironCam != null)
+            {
+                ironCam.orthographicSize = 10f;
+                ironCam.transform.position = new Vector3(15.5f, 9.5f, -10f);
+            }
 
             // 第四层敌人：颜色/血量随层数变化
             // 编辑器里 Destroy 会延后到下一帧，不手动清理会出现两个玩家方块（截图假象，不是游戏 bug）。
@@ -271,6 +321,21 @@ namespace Xiangxia.Greybox.Editor
         private static void Update(GameBootstrap boot)
         {
             Invoke(boot, "UpdateHud");
+        }
+
+        // 直接读地形纹理上某个世界格的中心像素。
+        // 截图经 ViewImage 复读同一路径会命中缓存，肉眼看不出颜色变化时用数值兜底。
+        private static void LogPixel(ParticleTerrain terrain, int x, int worldY, string label)
+        {
+            if (terrain == null) { Debug.Log(label + " terrain=null"); return; }
+            var sr = terrain.GetComponentInChildren<SpriteRenderer>();
+            var tex = sr == null || sr.sprite == null ? null : sr.sprite.texture;
+            if (tex == null) { Debug.Log(label + " 取不到纹理"); return; }
+            int half = ParticleTerrain.PixelsPerCell / 2;
+            int px = Mathf.Clamp(x * ParticleTerrain.PixelsPerCell + half, 0, tex.width - 1);
+            int py = Mathf.Clamp(worldY * ParticleTerrain.PixelsPerCell + half, 0, tex.height - 1);
+            var c = tex.GetPixel(px, py);
+            Debug.Log($"{label} x={x} worldY={worldY} 像素={c.r:F3}/{c.g:F3}/{c.b:F3}/{c.a:F3}");
         }
 
         private static void Invoke(object target, string method, params object[] args)

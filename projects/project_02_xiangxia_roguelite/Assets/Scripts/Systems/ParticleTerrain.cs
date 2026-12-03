@@ -15,6 +15,7 @@ namespace Xiangxia.Greybox
         public int Width { get; private set; }
         public int Height { get; private set; }
         public int LastBroken { get; private set; }
+        public int LastDamaged { get; private set; }
         public int LastHardened { get; private set; }
         public int LastDents { get; private set; }
 
@@ -108,17 +109,18 @@ namespace Xiangxia.Greybox
             return best;
         }
 
-        // 水平攻击只打敌人/轨迹，不再往脚下地表格写破坏；朝下/斜下才挖地形。
+        // 任何朝向都参与地形结算。水平攻击的落点在前方一格、形状只向前延伸，
+        // 因此不会伤到玩家自己脚下；早先「水平完全不打地形」是过度修正（v0.30 用户反馈打不动方块）。
         public static bool AttackBreaksTerrain(int facingY)
         {
-            return facingY != 0;
+            return true;
         }
 
         public void Generate(int width, int height)
         {
             Width = width;
             Height = height;
-            LastBroken = LastHardened = LastDents = 0;
+            LastBroken = LastDamaged = LastHardened = LastDents = 0;
             _grid = new ParticleSandbox.ParticleGrid(width, height);
 
             // worldY >= GroundY 为空（玩家站立的空间）；GroundY-1 以下：表层可破，基底实心。
@@ -178,6 +180,7 @@ namespace Xiangxia.Greybox
             var result = _grid.ApplyImpact(gx, gy, particleShape, coverCells, impact,
                 facingX, -facingY);
             LastBroken = result.Broken;
+            LastDamaged = result.Damaged;
             LastHardened = result.Hardened;
             LastDents = result.Dents;
             Refresh();
@@ -230,24 +233,23 @@ namespace Xiangxia.Greybox
             if (p.Kind == ParticleSandbox.ParticleKind.Bedrock)
                 return new Color32(58, 52, 48, 255);
 
-            // 硬化：金铁全程保持冷色，只提高亮度。v0.20 之前朝暖色走，硬化到顶是 (230,150,110)，
-            // 再叠加凹陷压暗就变成与土 (115,82,56) 几乎同色，玩家会误判那里已经是土。
-            float t = Mathf.Clamp01((p.Toughness - 12f) / 8f);
-            float r = Mathf.Lerp(96f, 200f, t);
-            float g = Mathf.Lerp(112f, 220f, t);
-            float b = Mathf.Lerp(132f, 240f, t);
+            // 硬化 = 颜色加深（用户 v0.31 明确口径）。保持冷色相、只压暗不偏暖，
+            // 否则会与土 (115,82,56) 的暖褐混同，玩家会误判那格已经变成土。
+            //
+            // 必须用离散档而不是线性插值：韧性每次只涨 1 点，按 (Toughness-12)/8 线性映射
+            // 每击只差 6 个色阶，1080p 下肉眼分不出，等于「颜色加深」这个标志不存在。
+            // 两路取最深：反复受击（DentCount）和硬化到高位（Toughness），谁深用谁。
+            int dentTier = p.DentCount >= 6 ? 4 : p.DentCount >= 3 ? 3
+                : p.DentCount >= 2 ? 2 : p.DentCount >= 1 ? 1 : 0;
+            int hardTier = p.Toughness >= 19f ? 4 : p.Toughness >= 17f ? 3
+                : p.Toughness >= 15f ? 2 : p.Toughness >= 13f ? 1 : 0;
+            int tier = Mathf.Max(dentTier, hardTier);
 
-            // 凹陷：被反复轰击的格压暗，越砸越暗，形成肉眼可见的坑。
-            // v0.20：压暗幅度收窄（0.85/0.75/0.65）。原先 0.45 会把硬化提亮整个盖掉，
-            // 结果「越打越暗」——玩家读成「砸坏了」，而实际是「更难砸了」，语义反了。
-            float shade = p.DentCount >= 6 ? 0.72f
-                : p.DentCount >= 3 ? 0.85f
-                : p.DentCount >= 1 ? 0.95f
-                : 1f;
+            float t = tier / 4f;
             return new Color32(
-                (byte)(r * shade),
-                (byte)(g * shade),
-                (byte)(b * shade),
+                (byte)Mathf.Lerp(96f, 44f, t),
+                (byte)Mathf.Lerp(112f, 56f, t),
+                (byte)Mathf.Lerp(132f, 74f, t),
                 255);
         }
 

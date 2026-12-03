@@ -639,15 +639,18 @@ namespace Xiangxia.Greybox.Editor
         {
             var soil = new ParticleSandbox.ParticleGrid(10, 6);
             soil.FillRow(3, ParticleSandbox.Particle.Soil);
+            // v0.31 起威力沿路径逐格消耗，3.5 只够碎第一格土（耗 2），余下 1.5 补不满第二格。
             var slashSoil = soil.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Horizontal, 4, 3.5f);
-            Check("粒子地形横斩破土", slashSoil.Broken == 4,
-                $"碎 {slashSoil.Broken} 格土");
+            Check("粒子地形横斩破土：威力逐格消耗", slashSoil.Broken == 1 && slashSoil.Damaged >= 1,
+                $"碎 {slashSoil.Broken}，积累 {slashSoil.Damaged}（旧版会一次碎 4 格）");
 
             var metal = new ParticleSandbox.ParticleGrid(10, 6);
             metal.FillRow(3, ParticleSandbox.Particle.Metal);
+            // 劲压 3.5 低于金铁下限 4：不碎、不积累、不硬化，后面几格也完全不受影响。
             var slashMetal = metal.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Horizontal, 4, 3.5f);
-            Check("粒子地形横斩不破金铁但硬化", slashMetal.Broken == 0 && slashMetal.Hardened == 4,
-                $"碎 {slashMetal.Broken}，硬化 {slashMetal.Hardened}");
+            Check("粒子地形横斩打不动金铁（低于下限）",
+                slashMetal.Broken == 0 && slashMetal.Damaged == 0 && slashMetal.Hardened == 0,
+                $"碎 {slashMetal.Broken}，积累 {slashMetal.Damaged}，硬化 {slashMetal.Hardened}");
 
             var pierce = new ParticleSandbox.ParticleGrid(10, 6);
             pierce.Set(3, 3, ParticleSandbox.Particle.Metal());
@@ -655,9 +658,20 @@ namespace Xiangxia.Greybox.Editor
             Check("粒子地形刺击破金铁", pierceMetal.Broken == 1,
                 $"碎 {pierceMetal.Broken} 格金铁");
 
-            for (int i = 0; i < 40; i++) metal.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Point, 1, 3.5f);
-            Check("粒子地形硬化有上限", Mathf.Approximately(metal.At(3, 3).Toughness, 20f),
-                $"韧性 {metal.At(3, 3).Toughness}");
+            // v0.31：下限~上限的中间区间既积累伤害又加工硬化。
+            // 硬化只抬高上限、不拉长血条，否则一边攒伤害一边涨生命，永远砸不烂。
+            var hardenGrid = new ParticleSandbox.ParticleGrid(8, 6);
+            hardenGrid.Set(3, 3, ParticleSandbox.Particle.Metal());
+            var midHit = hardenGrid.ApplyImpact(3, 3, ParticleSandbox.DamageShape.Point, 1, 8f);
+            var metalCell = hardenGrid.At(3, 3);
+            float cellTough = metalCell == null ? 0f : metalCell.Toughness;
+            float cellLife = metalCell == null ? 0f : metalCell.Life;
+            Check("金属中间区间：积累伤害 + 硬化，血条不变",
+                midHit.Broken == 0 && midHit.Damaged == 1 && cellTough > 12f &&
+                Mathf.Approximately(cellLife, 8f),
+                $"碎 {midHit.Broken}，积累 {midHit.Damaged}，韧性 {cellTough}，血条 {cellLife}");
+            Check("金属硬化有上限", Mathf.Approximately(ParticleSandbox.Particle.Metal().HardeningCap, 20f),
+                $"上限 {ParticleSandbox.Particle.Metal().HardeningCap}");
 
             var debris = new ParticleSandbox.ParticleGrid(10, 6);
             debris.Set(3, 2, ParticleSandbox.Particle.Soil());
@@ -691,7 +705,8 @@ namespace Xiangxia.Greybox.Editor
             Check("凹陷不影响非凹陷格", c0.r == 96,
                 $"未受击金属亮度 {c0.r}（期望 96）");
 
-            // v0.20：硬化到顶也必须仍是冷色，否则与土的暖褐色混同，玩家会把金铁当成土。
+            // 硬化到顶也必须仍是冷色：土是暖褐（r 最大），金铁是青灰（b 最大），色相相反才分得开。
+            // v0.31 起硬化表现改为「加深」（用户口径），所以判据从「比土亮 40」改成「比土暗 40」。
             var hardened = ParticleSandbox.Particle.Metal();
             hardened.Toughness = 20f;
             var cMax = ParticleTerrain.ColorFor(hardened);
@@ -699,9 +714,11 @@ namespace Xiangxia.Greybox.Editor
             cMaxDent.Toughness = 20f;
             cMaxDent.DentCount = 6;
             var cWorst = ParticleTerrain.ColorFor(cMaxDent);
-            Check("硬化后金铁仍是冷色", cMax.b > cMax.r && (cMax.r - soilColor.r) >= 40,
+            Check("硬化后金铁仍是冷色且明显比土暗",
+                cMax.b > cMax.r && cMax.r < soilColor.r - 40,
                 $"硬化金铁 {cMax.r}/{cMax.g}/{cMax.b} vs 土 {soilColor.r}/{soilColor.g}/{soilColor.b}");
-            Check("硬化+凹陷最深处仍与土可辨", (cWorst.r - soilColor.r) >= 15 || cWorst.b > soilColor.b + 20,
+            Check("硬化+凹陷最深处仍与土可辨",
+                cWorst.b > cWorst.r && cWorst.g < soilColor.g - 20,
                 $"最深凹陷 {cWorst.r}/{cWorst.g}/{cWorst.b} vs 土 {soilColor.r}/{soilColor.g}/{soilColor.b}");
         }
 
@@ -769,6 +786,40 @@ namespace Xiangxia.Greybox.Editor
             Check("长时间运行后粒子场稳定", lastMoved == 0,
                 $"第 201 次步进移动 {lastMoved} 个");
 
+            // 3b) 最坏情况：整张网格全是碎屑（长期游玩后碎屑堆满），量出堆积上限。
+            // 生命值（Damage/Life）只在 ApplyImpact 时按路径读写，StepGravity 完全不碰它，
+            // 所以这一项能代表「加血条后」的堆积成本，两者无关。
+            var packed = new ParticleSandbox.ParticleGrid(pw, ph);
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++)
+                    packed.Set(x, y, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris));
+            for (int i = 0; i < 5; i++) packed.StepGravity();
+            var swPacked = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < iterations; i++) packed.StepGravity();
+            swPacked.Stop();
+            double packedMs = swPacked.Elapsed.TotalMilliseconds / iterations;
+            Results.Add($"[INFO] 全碎屑极端堆积 — {pw}×{ph}={pw * ph} 个碎屑全在场，{iterations} 次平均 {packedMs:F3} ms/次（最坏情况；实际碎屑数受破坏格数限制）");
+            Check("全碎屑极端堆积步进有界", packedMs >= 0 && packedMs < 200.0,
+                $"平均 {packedMs:F3} ms/次");
+
+            // 3c) 逐格血条的一次冲击成本：128×96 全金属，单次 ApplyImpact 走 8 格路径。
+            var hpGrid = new ParticleSandbox.ParticleGrid(pw, ph);
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++)
+                    hpGrid.Set(x, y, ParticleSandbox.Particle.Metal());
+            // 每次先把 8 格复位成完好金属，否则打两下就碎了、后面全在打空气，测不准。
+            const int hpIter = 200;
+            var swHp = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < hpIter; i++)
+            {
+                for (int k = 0; k < 8; k++) hpGrid.Set(pw / 2 + k, ph / 2, ParticleSandbox.Particle.Metal());
+                hpGrid.ApplyImpact(pw / 2, ph / 2, ParticleSandbox.DamageShape.Horizontal, 8, 8f, 1, 0);
+            }
+            swHp.Stop();
+            double hpMs = swHp.Elapsed.TotalMilliseconds / hpIter;
+            Results.Add($"[INFO] 逐格血条冲击 — 8 格路径单次 {hpMs:F4} ms（含伤害积累与硬化判定，与网格总格数无关）");
+            Check("逐格血条冲击成本可忽略", hpMs >= 0 && hpMs < 1.0, $"单次 {hpMs:F4} ms");
+
             // 4) 碎屑确实沉降到底部，未丢失到网格外。
             int bottomDebris = 0;
             for (int x = 0; x < cons.Width; x++)
@@ -783,11 +834,63 @@ namespace Xiangxia.Greybox.Editor
             var breakGrid = new ParticleSandbox.ParticleGrid(16, 8);
             breakGrid.FillRow(4, ParticleSandbox.Particle.Soil);
             int soilBefore = CountKind(breakGrid, ParticleSandbox.ParticleKind.Soil);
-            var br = breakGrid.ApplyImpact(8, 4, ParticleSandbox.DamageShape.Horizontal, 6, 3.5f);
+            // 用远超 6 格累加上限的劲压，保证这一击能把 6 格全打穿（威力逐格消耗模型下才有意义）。
+            var br = breakGrid.ApplyImpact(8, 4, ParticleSandbox.DamageShape.Horizontal, 6, 100f);
             int soilAfter = CountKind(breakGrid, ParticleSandbox.ParticleKind.Soil);
             int debrisAfter = CountKind(breakGrid, ParticleSandbox.ParticleKind.Debris);
             Check("破碎守恒：固体转碎屑数量相符", br.Broken == 6 && soilBefore - soilAfter == 6 && debrisAfter == 6,
                 $"碎 {br.Broken}，土 {soilBefore}→{soilAfter}，屑 {debrisAfter}");
+
+            // ===== v0.31 逐格血条 / 威力逐格消耗 =====
+            // 金属：上限 12、下限 4、生命 8。劲压 12 刚好碎第一格、余威归零，第二格必须完好。
+            var pierce1 = new ParticleSandbox.ParticleGrid(10, 4);
+            pierce1.FillRow(2, ParticleSandbox.Particle.Metal);
+            var onlyFirst = pierce1.ApplyImpact(3, 2, ParticleSandbox.DamageShape.Horizontal, 2, 12f, 1, 0);
+            var secondCell = pierce1.At(4, 2);
+            Check("威力刚好够一格：不穿透到第二格",
+                onlyFirst.Broken == 1 && secondCell != null &&
+                secondCell.Kind == ParticleSandbox.ParticleKind.Metal &&
+                Mathf.Approximately(secondCell.Damage, 0f),
+                $"碎 {onlyFirst.Broken}，第二格 {secondCell?.Kind}，积累 {(secondCell == null ? 0f : secondCell.Damage)}");
+
+            // 劲压 30：碎第一格耗 12，剩 18 ≥ 12，顺延打碎第二格。
+            var pierce2 = new ParticleSandbox.ParticleGrid(10, 4);
+            pierce2.FillRow(2, ParticleSandbox.Particle.Metal);
+            var throughBoth = pierce2.ApplyImpact(3, 2, ParticleSandbox.DamageShape.Horizontal, 2, 30f, 1, 0);
+            Check("余威够才顺延到第二格", throughBoth.Broken == 2, $"碎 {throughBoth.Broken} 格");
+
+            // 低于下限 4：不碎、不积累、不硬化，也不影响后面的格。
+            var weak = new ParticleSandbox.ParticleGrid(10, 4);
+            weak.FillRow(2, ParticleSandbox.Particle.Metal);
+            var tooWeak = weak.ApplyImpact(3, 2, ParticleSandbox.DamageShape.Horizontal, 2, 3f, 1, 0);
+            var weakCell = weak.At(3, 2);
+            Check("低于最低伤害：不碎不积累不硬化",
+                tooWeak.Broken == 0 && tooWeak.Damaged == 0 && tooWeak.Hardened == 0 &&
+                weakCell != null && Mathf.Approximately(weakCell.Damage, 0f),
+                $"碎 {tooWeak.Broken}，积累 {tooWeak.Damaged}，硬化 {tooWeak.Hardened}");
+
+            // 中间区间：劲压 8 每次积累 4，连打两次攒满生命 8 即碎。
+            var acc = new ParticleSandbox.ParticleGrid(10, 4);
+            acc.Set(3, 2, ParticleSandbox.Particle.Metal());
+            acc.ApplyImpact(3, 2, ParticleSandbox.DamageShape.Point, 1, 8f);
+            var accCell = acc.At(3, 2);
+            float accAfterOne = accCell == null ? 0f : accCell.Damage;
+            acc.ApplyImpact(3, 2, ParticleSandbox.DamageShape.Point, 1, 8f);
+            var accCell2 = acc.At(3, 2);
+            Check("中间区间：先积累再打碎",
+                Mathf.Approximately(accAfterOne, 4f) && accCell2 != null &&
+                accCell2.Kind == ParticleSandbox.ParticleKind.Debris,
+                $"第一次积累 {accAfterOne}，第二次后 {accCell2?.Kind}");
+
+            // 未破防：余波把后面第一格夯实（韧性上升），这就是「第二块质性增加、颜色加深」。
+            var bump = new ParticleSandbox.ParticleGrid(10, 4);
+            bump.FillRow(2, ParticleSandbox.Particle.Metal);
+            var bumpHit = bump.ApplyImpact(3, 2, ParticleSandbox.DamageShape.Horizontal, 2, 8f, 1, 0);
+            var bumped = bump.At(4, 2);
+            float bumpedTough = bumped == null ? 0f : bumped.Toughness;
+            Check("未破防：余波夯实下一格",
+                bumpHit.Broken == 0 && bumpedTough > 12f && bumpHit.Hardened >= 2,
+                $"下一格韧性 {bumpedTough}，硬化 {bumpHit.Hardened} 格");
         }
 
         private static void TestFacingAndLayeredTerrain()
@@ -898,10 +1001,11 @@ namespace Xiangxia.Greybox.Editor
             Check("站立高度低于地表整数线", standY < ParticleTerrain.GroundY,
                 $"中心 {standY:F2} < GroundY {ParticleTerrain.GroundY}");
 
-            // 水平攻击不再挖地形；朝下才允许破坏，挖洞必须明确往下打。
-            Check("水平攻击不挖地形", !ParticleTerrain.AttackBreaksTerrain(0),
+            // v0.31：所有朝向都结算地形。v0.28 为了不削脚下把水平地形一律跳过，
+            // 结果水平攻击完全打不动方块（用户实测反馈），属于过度修正。
+            Check("水平攻击也打地形", ParticleTerrain.AttackBreaksTerrain(0),
                 $"facingY=0 → {ParticleTerrain.AttackBreaksTerrain(0)}");
-            Check("朝下攻击可挖地形", ParticleTerrain.AttackBreaksTerrain(-1),
+            Check("朝下攻击也打地形", ParticleTerrain.AttackBreaksTerrain(-1),
                 $"facingY=-1 → {ParticleTerrain.AttackBreaksTerrain(-1)}");
             // 朝下劈的形状：必须是一列，不能还是横着一排（用户 E04 实测「破坏同一行」）。
             int colCount = DamageDensity.ReachCells(4f);
@@ -919,14 +1023,37 @@ namespace Xiangxia.Greybox.Editor
                 if (rightCells[i].Y != 6) rightIsRow = false;
             Check("水平攻击形状仍是一排", rightIsRow, $"{rightCells.Count} 格");
 
+            // 关键：水平覆盖必须从落点向攻击方向单向延伸。
+            // 旧版以落点为中心向两侧铺，2 格里有一格落在身后，正好是玩家自己站的那列，
+            // 站着横扫就把自己脚下的地板削掉（v0.26 反馈）。
+            bool forwardOnly = rightCells.Count > 0 && rightCells[0].X == 5;
+            var xs = new List<string>();
+            for (int i = 0; i < rightCells.Count; i++)
+            {
+                xs.Add(rightCells[i].X.ToString());
+                if (rightCells[i].X != 5 + i) forwardOnly = false;
+            }
+            Check("水平攻击只向前延伸，不含身后格", forwardOnly, "覆盖 x=" + string.Join(",", xs));
+            var leftCells = ParticleSandbox.ParticleGrid.ShapeCells(5, 6,
+                ParticleSandbox.DamageShape.Horizontal, colCount, -1, 0);
+            var lxs = new List<string>();
+            bool leftForwardOnly = leftCells.Count > 0 && leftCells[0].X == 5;
+            for (int i = 0; i < leftCells.Count; i++)
+            {
+                lxs.Add(leftCells[i].X.ToString());
+                if (leftCells[i].X != 5 - i) leftForwardOnly = false;
+            }
+            Check("朝左攻击只向左延伸", leftForwardOnly, "覆盖 x=" + string.Join(",", lxs));
+
             // 朝下实际挖：从地表第一行往下连续碎一列，而不是把一整排削平。
             var colGrid = new ParticleSandbox.ParticleGrid(20, 12);
             for (int k = 1; k <= ParticleTerrain.BreakableLayers; k++)
                 colGrid.FillRow(ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - k, 12),
                     ParticleSandbox.Particle.Soil);
+            // 劲压 6 才够连破两格土（每格消耗 2），3.5 在逐格消耗模型下只能破第一格。
             var colHit = colGrid.ApplyImpact(5,
                 ParticleTerrain.WorldToGridY(ParticleTerrain.GroundY - 1, 12),
-                ParticleSandbox.DamageShape.Horizontal, colCount, 3.5f, 0, 1);
+                ParticleSandbox.DamageShape.Horizontal, colCount, 6f, 0, 1);
             Check("朝下劈碎一列土", colHit.Broken == colCount, $"碎 {colHit.Broken} 格，期望 {colCount}");
 
             // 落点跟随玩家下坑：站在地表打第一行，掉下一层后落点跟着下移，才能继续挖深。
