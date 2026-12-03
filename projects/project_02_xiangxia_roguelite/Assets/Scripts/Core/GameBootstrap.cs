@@ -38,6 +38,9 @@ namespace Xiangxia.Greybox
         private string _moveId = "slashi";
         private int _deaths;
         private int _lastBroken;
+        private float _lastDensity;   // L4：本击劲压，HUD【本击】块直接显示，不再从长句里找
+        private float _lastDamage;
+        private float _lastArea;
         private int _lastDamaged;   // 本次没打碎但积累伤害的格数
         private int _lastHardened;
         private int _lastDents;
@@ -159,7 +162,8 @@ namespace Xiangxia.Greybox
             _hudText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (_hudText.font == null)
                 _hudText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            _hudText.fontSize = 13;
+            _hudText.fontSize = 16;
+            _hudText.lineSpacing = 1.25f;
             _hudText.color = Color.white;
             _hudText.alignment = TextAnchor.UpperLeft;
             var rect = _hudText.rectTransform;
@@ -167,7 +171,7 @@ namespace Xiangxia.Greybox
             rect.anchorMax = new Vector2(1f, 1f);
             rect.pivot = new Vector2(0f, 1f);
             rect.anchoredPosition = new Vector2(12f, -12f);
-            rect.sizeDelta = new Vector2(-24f, 620f);
+            rect.sizeDelta = new Vector2(-24f, 760f);
         }
 
         private void StartRun(bool resetCultivation = true)
@@ -641,6 +645,9 @@ namespace Xiangxia.Greybox
                     _player.FacingX, _player.FacingY)
                 : new ParticleSandbox.ImpactResult();
             _lastBroken = particleResult.Broken;
+            _lastDensity = density.Density;
+            _lastDamage = density.EffectiveDamage;
+            _lastArea = density.Area;
             _lastDamaged = particleResult.Damaged;
             _lastHardened = particleResult.Hardened;
             _lastDents = particleResult.Dents;
@@ -888,6 +895,14 @@ namespace Xiangxia.Greybox
         {
             RefreshPropStateLine();
             if (_hudText == null) return;
+            _hudText.text = BuildHudText();
+        }
+
+        // L4《明牌》：HUD 固定三块——【状态】看清当前盘面、【本击】看清这一下打出了什么、
+        // 【操作】只印当前阶段能按的键。原来是一整块长文本 + 战斗键位常驻，
+        // 选择阶段也会印「1/2/3 切剑棍棒」，与「1/2/3 选功法」直接冲突（Q10）。
+        private string BuildHudText()
+        {
             var weapon = GameDatabase.Weapons[_weaponId];
             var move = GameDatabase.Moves[_moveId];
             var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
@@ -899,55 +914,77 @@ namespace Xiangxia.Greybox
             float artAdd = _loadout.ArtDistanceAdditive();
             string artAddText = artAdd > 0f ? $"+{artAdd:F1}" : artAdd.ToString("F1");
 
-            string text =
-                "仙侠横板 roguelite 灰盒 v0.31（逐格血条 + 威力逐格消耗）\n" +
-                "==============================\n" +
-                $"地形: 粒子物理（表层 {ParticleTerrain.BreakableLayers} 行可破 + 实心基底）\n" +
-                $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +
-                $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
-                $"武器: {weapon.Name} | 功法: {book.Name}\n" +
-                $"招式: {move.Name} ({ShapeLabel.Of(move.Shape)})\n" +
-                $"功法心法: {bookMinds} → 招式×{_loadout.BookMultiplier():F2}\n" +
-                $"身法: 固定+{fixedArt:F1} 功法心法影响{artAddText} → 实际+{_player.CurrentArtBonus:F1}（自身不插心法）\n" +
-                (string.IsNullOrEmpty(influence) ? "" : $"心法影响身法: {influence}\n") +
-                $"库存光标: {cursorMind.Name} 持{_loadout.Owned(cursorMind.Id)}/可用{_loadout.Available(cursorMind.Id)} | 功法槽{_loadout.Book.Count}/4\n" +
-                _cultivationFeedback + "\n" +
+            string state =
+                "【状态】\n" +
+                $"关卡 {MapLevelLabel()} | 血 {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | " +
+                $"敌 {AliveEnemies()} | 击杀 {_kills}\n" +
+                $"武器 {weapon.Name} | 功法 {book.Name} | 招式 {move.Name}（{ShapeLabel.Of(move.Shape)}）\n" +
+                $"心法 {bookMinds} → 招式×{_loadout.BookMultiplier():F2} | 功法槽 {_loadout.Book.Count}/4 | " +
+                $"库存 {cursorMind.Name} {_loadout.Owned(cursorMind.Id)}/{_loadout.Available(cursorMind.Id)}\n" +
+                $"朝向 ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)} | " +
+                $"地形 粒子（{ParticleTerrain.BreakableLayers} 行可破 + 基底）\n" +
+                $"身法 固定+{fixedArt:F1} 影响{artAddText} → 实际+{_player.CurrentArtBonus:F1}（自身不插心法）\n" +
+                (string.IsNullOrEmpty(influence) ? "" : $"心法影响身法: {influence}\n");
+
+            string hit =
+                "【本击】\n" +
+                $"劲压 {_lastDensity:F1} | 伤害 {_lastDamage:F1} / 面积 {_lastArea:F0}\n" +
+                $"破 {_lastBroken} 格 | 积累 {_lastDamaged} | 硬化 {_lastHardened} | 凹陷 {_lastDents}\n" +
+                (string.IsNullOrEmpty(_lastCombat) ? "" : _lastCombat + "\n") +
+                (string.IsNullOrEmpty(_propStateLine) ? "" : _propStateLine + "\n");
+
+            string run =
+                "【本局】\n" +
+                (string.IsNullOrEmpty(_cultivationFeedback) ? "" : _cultivationFeedback + "\n") +
                 $"本局: {_runStatus}\n" +
                 (string.IsNullOrEmpty(_notice) ? "" : $"★ {_notice}\n") +
-                $"破坏: 碎块 {_lastBroken} | 积累 {_lastDamaged} | 硬化 {_lastHardened} | 凹陷 {_lastDents}\n" +
-                (string.IsNullOrEmpty(_propStateLine) ? "" : _propStateLine + "\n") +
-                "\n操作:\n" +
-                "  ← → / A D   移动（改变朝向）\n" +
-                "  ↑ / ↓       朝向上下（↑ 同时跳跃）\n" +
-                "  方向组合     左上/右上/左下/右下 8 向攻击\n" +
-                $"  双击←/→     闪避 {_player.DodgeDistance:F0} 格\n" +
-                $"  方向键+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, true, false):F0} 格\n" +
-                $"  跳跃中+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, false, true):F0} 格\n" +
-                "  1 / 2 / 3   切剑 / 棍 / 棒\n" +
-                "  Q W E R     切 4 个招式槽\n" +
-                "  Tab         切功法（自动切对应武器）\n" +
-                "  N           清场后进下一层\n" +
-                "  空格        释放（给功法加经验）\n" +
-                "  X           切换库存心法光标\n" +
-                "  C / V       装入 / 卸下 心法（只装功法槽）\n" +
-                "  F1          调试面板\n";
+                $"结果: {_lastResult}\n";
+
+            string controls = "【操作】\n" + HudControls();
+
+            string text = "仙侠横板 roguelite 灰盒 v0.37\n" +
+                "──────────────────────\n" +
+                state + "\n" + hit + "\n" + run + "\n" + controls;
 
             if (_debugPanel)
             {
                 text +=
-                    "\n[调试面板 F1]\n" +
-                    $"  位置: ({_player.GridX},{_player.GridY}) | 死亡: {_deaths} | 解锁池: {_meta.Unlocked.Count} 本\n" +
-                    $"  网格: {(_particleTerrain != null ? _particleTerrain.Width + "×" + _particleTerrain.Height : "-")} | FPS: {_fps:F0}（编辑器帧率，非打包性能） | 跟随相机: {(_cameraFollow ? "开" : "关")}\n" +
-                    "  F           注入 500 经验\n" +
-                    "  G           设为 6 层\n" +
-                    "  H           解锁下一本功法\n" +
-                    "  F2          跟随相机开关（默认关）\n" +
-                    "  Backspace   手动死亡重开\n";
+                    "\n【调试 F1】\n" +
+                    $"位置 ({_player.GridX},{_player.GridY}) | 死亡 {_deaths} | 解锁池 {_meta.Unlocked.Count} 本\n" +
+                    $"网格 {(_particleTerrain != null ? _particleTerrain.Width + "×" + _particleTerrain.Height : "-")} | " +
+                    $"FPS {_fps:F0}（编辑器帧率，非打包性能） | 跟随相机 {(_cameraFollow ? "开" : "关")}\n" +
+                    "F 注入500经验 | G 设6层 | H 解锁下一本 | F2 跟随相机 | Backspace 手动死亡\n";
             }
 
-            _hudText.text = text
-                + (string.IsNullOrEmpty(_lastCombat) ? "" : $"战斗: {_lastCombat}\n")
-                + $"\n结果: {_lastResult}\n";
+            return text;
+        }
+
+        // 操作提示按阶段切换：选择阶段只印选功法，战斗阶段只印战斗键，
+        // 避免「1/2/3」在同一屏上既是切武器又是选功法（Q10）。
+        private string HudControls()
+        {
+            if (_choosing)
+                return "1 / 2 / 3   选功法开局（选完才进战斗）\n" +
+                       "F1          调试面板\n";
+
+            if (_victory)
+                return "N           开新一局\n" +
+                       "F1          调试面板\n";
+
+            return
+                "← → / A D   移动（改变朝向）\n" +
+                "↑ / ↓       朝向上下（↑ 同时跳跃）\n" +
+                "方向组合     左上/右上/左下/右下 8 向攻击\n" +
+                $"双击←/→     闪避 {_player.DodgeDistance:F0} 格\n" +
+                $"方向键+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, true, false):F0} 格\n" +
+                $"跳跃中+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, false, true):F0} 格\n" +
+                "空格        释放（给功法加经验）\n" +
+                "Q W E R     切 4 个招式槽\n" +
+                "1 / 2 / 3   切剑 / 棍 / 棒\n" +
+                "Tab         切功法（自动切对应武器）\n" +
+                "X           光标切库存心法 | C / V 装 / 卸\n" +
+                "N           清场后进下一层\n" +
+                "F1          调试面板\n";
         }
     }
 }

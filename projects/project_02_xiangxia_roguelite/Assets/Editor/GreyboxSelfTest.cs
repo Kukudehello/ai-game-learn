@@ -42,6 +42,7 @@ namespace Xiangxia.Greybox.Editor
             TestMetaProgression();
             TestPreservationVisibility();
             TestOfferChoiceFlow();
+            TestHudLayout();
             TestCultivation();
             TestCultivationMultiplier();
             TestDefaultModeAcceptance();
@@ -52,7 +53,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.36（L3 同源：伤害只剩一条公式）===",
+                "=== 灰盒逻辑自测 v0.37（L4 明牌：HUD 三块分层）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -456,6 +457,49 @@ namespace Xiangxia.Greybox.Editor
             Check("L3 HUD 劲压即结算劲压",
                 Mathf.Approximately(sameResult.Density, sameResult.EffectiveDamage / sameResult.Area),
                 $"劲压 {sameResult.Density:F2} = {sameResult.EffectiveDamage:F1}/{sameResult.Area:F0}");
+        }
+
+
+        // L4《明牌》：HUD 三块分层 + 操作段随阶段切换（顺带解 Q10：
+        // 选择阶段原来也印「1/2/3 切剑棍棒」，与「1/2/3 选功法」同屏冲突）。
+        private static void TestHudLayout()
+        {
+            var bootGo = new GameObject("HudLayoutBoot");
+            var boot = bootGo.AddComponent<GameBootstrap>();
+            var t = boot.GetType();
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            t.GetMethod("Start", F).Invoke(boot, null);
+            t.GetMethod("UpdateHud", F).Invoke(boot, null);
+
+            var hud = t.GetField("_hudText", F).GetValue(boot) as UnityEngine.UI.Text;
+            if (hud == null)
+            {
+                Check("L4 HUD 文本组件存在", false, "取不到 _hudText");
+                UnityEngine.Object.DestroyImmediate(bootGo);
+                return;
+            }
+
+            string choice = hud.text;
+            Check("L4 HUD 三块标题齐全",
+                choice.Contains("【状态】") && choice.Contains("【本击】") && choice.Contains("【操作】"),
+                $"状态={choice.Contains("【状态】")} 本击={choice.Contains("【本击】")} 操作={choice.Contains("【操作】")}");
+            Check("L4 字号与行距上调", hud.fontSize >= 15 && hud.lineSpacing >= 1.2f,
+                $"字号 {hud.fontSize}，行距 {hud.lineSpacing:F2}");
+            Check("L4 选择阶段只印选功法",
+                choice.Contains("选功法") && !choice.Contains("Q W E R") && !choice.Contains("切剑 / 棍 / 棒"),
+                "同一屏上 1/2/3 只能有一个含义");
+
+            t.GetMethod("ConfirmOffer", F).Invoke(boot, new object[] { 0 });
+            t.GetMethod("UpdateHud", F).Invoke(boot, null);
+            string battle = hud.text;
+            Check("L4 战斗阶段给战斗键位",
+                battle.Contains("Q W E R") && battle.Contains("切剑 / 棍 / 棒") && !battle.Contains("选功法"),
+                "选择阶段的提示必须消失");
+            Check("L4 本击块直接读劲压", battle.Contains("劲压"),
+                "劲压要在【本击】块里，不用在长句里找");
+
+            UnityEngine.Object.DestroyImmediate(bootGo);
         }
 
         private static void TestCategoryMatching()
