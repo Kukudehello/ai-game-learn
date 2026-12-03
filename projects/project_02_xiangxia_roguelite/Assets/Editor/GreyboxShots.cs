@@ -309,6 +309,27 @@ namespace Xiangxia.Greybox.Editor
                 }
             }
 
+            // L5.5：拳诀配到拳武器后，专属招式能真的打出破坏（之前只能吃泛用招式）。
+            if (cam != null && liveTerrain != null)
+            {
+                Invoke(boot, "SelectWeapon", "fist");
+                SetField(boot, "_moveId", "punch");
+                Invoke(boot, "ValidateMove");
+                var fistPlayer = Field(boot, "_player") as PlayerController;
+                if (fistPlayer != null)
+                {
+                    fistPlayer.transform.position = new Vector3(9f, ParticleTerrain.StandingY, -1f);
+                    Invoke(fistPlayer, "SetFacing", 0, -1);
+                }
+                Invoke(boot, "Attack");
+                Update(boot);
+                cam.orthographicSize = 4f;
+                cam.transform.position = new Vector3(9f, ParticleTerrain.GroundY - 1.5f, -10f);
+                Capture(boot, "13_拳招破土");
+                Debug.Log($"FIST 碎={Field(boot, "_lastBroken")} 劲压={Field(boot, "_lastDensity")} " +
+                    $"| {Field(boot, "_lastResult")}");
+            }
+
             Debug.Log("SHOTS 完成：" + _dir);
         }
 

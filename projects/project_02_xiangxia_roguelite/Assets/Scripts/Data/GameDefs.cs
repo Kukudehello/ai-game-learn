@@ -196,7 +196,7 @@ namespace Xiangxia.Greybox
         public static string PreferredWeaponIdForBook(string bookId)
         {
             if (!ArtBooks.TryGetValue(bookId, out var book)) return null;
-            var preferred = new[] { "sword", "staff", "club" };
+            var preferred = new[] { "sword", "staff", "club", "fist" };
             foreach (var id in preferred)
                 if (Weapons.TryGetValue(id, out var w) && w.Category == book.Category)
                     return id;
@@ -208,6 +208,9 @@ namespace Xiangxia.Greybox
             Weapons["sword"] = new WeaponDef("sword", "青锋剑", WeaponCategory.Sword, 10f, new Color(0.4f, 0.8f, 1f));
             Weapons["staff"] = new WeaponDef("staff", "玄木棍", WeaponCategory.Staff, 12f, new Color(0.9f, 0.7f, 0.3f));
             Weapons["club"]  = new WeaponDef("club", "玄铁棒", WeaponCategory.Staff, 14f, new Color(0.7f, 0.6f, 0.5f));
+            // L5.5：拳诀之前没有任何武器可配，只能吃泛用招式（真断口）。
+            // 拳基础伤害最低，靠招式倍率补，四招分别是 点/横条/圆形/竖列。
+            Weapons["fist"]  = new WeaponDef("fist", "崩山拳", WeaponCategory.Fist, 9f, new Color(0.95f, 0.55f, 0.45f));
 
             // 横斩/横扫/剑气/旋棍 = 水平条带；刺击/戳击/泛击/爆劲 = 点状。
             Moves["slashi"]  = new MoveDef("slashi", "横斩", 1.0f, 4, DamageShape.Horizontal, WeaponCategory.Sword);
@@ -218,6 +221,16 @@ namespace Xiangxia.Greybox
             Moves["whirl"]   = new MoveDef("whirl", "旋棍", 1.1f, 6, DamageShape.Blast, WeaponCategory.Staff);
             Moves["basic"]   = new MoveDef("basic", "泛击", 1.0f, 2, DamageShape.Point, WeaponCategory.Sword, universal: true);
             Moves["burst"]   = new MoveDef("burst", "爆劲", 2.0f, 3, DamageShape.Blast, WeaponCategory.Sword, universal: true);
+
+            // L5.5《增味》：每把武器四个专属招式槽都要填满，拳类补齐四招。
+            Moves["spin"]    = new MoveDef("spin", "回风剑", 1.15f, 4, DamageShape.Blast, WeaponCategory.Sword);
+            Moves["slam"]    = new MoveDef("slam", "砸山棍", 1.9f, 3, DamageShape.Vertical, WeaponCategory.Staff);
+            Moves["punch"]   = new MoveDef("punch", "崩拳", 1.6f, 1, DamageShape.Point, WeaponCategory.Fist);
+            Moves["palm"]    = new MoveDef("palm", "推山掌", 1.0f, 4, DamageShape.Horizontal, WeaponCategory.Fist);
+            Moves["elbow"]   = new MoveDef("elbow", "顶肘", 1.4f, 3, DamageShape.Blast, WeaponCategory.Fist);
+            Moves["rush"]    = new MoveDef("rush", "连环捶", 1.2f, 2, DamageShape.Vertical, WeaponCategory.Fist);
+            Moves["kick"]    = new MoveDef("kick", "扫堂腿", 1.1f, 3, DamageShape.Horizontal, WeaponCategory.Sword, universal: true);
+            Moves["stomp"]   = new MoveDef("stomp", "踏劲", 1.3f, 2, DamageShape.Vertical, WeaponCategory.Sword, universal: true);
 
             // 8 心法：通用为主，1 专用，1 互斥。
             // MoveDistanceBonus 只对「装在功法槽」生效：疾风 +3 为正影响，重力 -2 为负影响。
@@ -234,29 +247,29 @@ namespace Xiangxia.Greybox
             Minds["gravity"]  = new MindDef("gravity", "重力", MindType.Conflicting, 0, -2f, 1.40f, MindSlot.Both, 0.5f);
 
             var swordBook = new ArtBookDef("book_sword", "青锋剑诀", WeaponCategory.Sword);
-            swordBook.MoveIds.AddRange(new[] { "slashi", "pierce", "cleave", "basic" });
+            swordBook.MoveIds.AddRange(new[] { "slashi", "pierce", "cleave", "spin" });
             swordBook.MindIds.AddRange(new[] { "power", "sharp" });
             ArtBooks[swordBook.Id] = swordBook;
 
             var staffBook = new ArtBookDef("book_staff", "长柄通诀", WeaponCategory.Staff, ArtTier.Mid);
-            staffBook.MoveIds.AddRange(new[] { "sweep", "jab", "whirl", "burst" });
+            staffBook.MoveIds.AddRange(new[] { "sweep", "jab", "whirl", "slam" });
             staffBook.MindIds.AddRange(new[] { "condense", "heavy" });
             ArtBooks[staffBook.Id] = staffBook;
 
             // 另 3 本功法初始不解锁，用于验证"6 层保留→进解锁池→随机供选"的完整链路。
-            // 拳诀暂时只有泛用招式可配（灰盒未做拳专属武器/招式），保留类别标签占位。
+            // L5.5 起拳诀有专属武器与四招，不再是「只能吃泛用招式」的占位书。
             var fistBook = new ArtBookDef("book_fist", "寸劲拳诀", WeaponCategory.Fist, ArtTier.Low);
-            fistBook.MoveIds.AddRange(new[] { "basic", "burst" });
+            fistBook.MoveIds.AddRange(new[] { "punch", "palm", "elbow", "rush" });
             fistBook.MindIds.AddRange(new[] { "power", "focus" });
             ArtBooks[fistBook.Id] = fistBook;
 
             var highSword = new ArtBookDef("book_sword_high", "青冥剑经", WeaponCategory.Sword, ArtTier.High);
-            highSword.MoveIds.AddRange(new[] { "slashi", "pierce", "cleave", "burst" });
+            highSword.MoveIds.AddRange(new[] { "slashi", "spin", "pierce", "burst" });
             highSword.MindIds.AddRange(new[] { "sharp", "focus" });
             ArtBooks[highSword.Id] = highSword;
 
             var highStaff = new ArtBookDef("book_staff_high", "震山棍谱", WeaponCategory.Staff, ArtTier.High);
-            highStaff.MoveIds.AddRange(new[] { "sweep", "jab", "whirl", "basic" });
+            highStaff.MoveIds.AddRange(new[] { "sweep", "whirl", "slam", "stomp" });
             highStaff.MindIds.AddRange(new[] { "heavy", "gravity" });
             ArtBooks[highStaff.Id] = highStaff;
 

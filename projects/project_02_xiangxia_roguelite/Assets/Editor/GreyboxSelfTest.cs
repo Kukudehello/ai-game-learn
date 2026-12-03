@@ -44,6 +44,7 @@ namespace Xiangxia.Greybox.Editor
             TestOfferChoiceFlow();
             TestHudLayout();
             TestFullRunScript();
+            TestContentBreadth();
             TestCultivation();
             TestCultivationMultiplier();
             TestDefaultModeAcceptance();
@@ -54,7 +55,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.38（L5 成局：整局跑进批处理）===",
+                "=== 灰盒逻辑自测 v0.39（L5.5 增味：4 武器 16 招式）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -80,8 +81,8 @@ namespace Xiangxia.Greybox.Editor
 
         private static void TestDatabaseScale()
         {
-            Check("武器数量=3", GameDatabase.Weapons.Count == 3, $"实际 {GameDatabase.Weapons.Count}");
-            Check("招式数量=8", GameDatabase.Moves.Count == 8, $"实际 {GameDatabase.Moves.Count}");
+            Check("武器数量=4（L5.5 补拳）", GameDatabase.Weapons.Count == 4, $"实际 {GameDatabase.Weapons.Count}");
+            Check("招式数量=16（L5.5 扩充）", GameDatabase.Moves.Count == 16, $"实际 {GameDatabase.Moves.Count}");
             Check("心法数量=8", GameDatabase.Minds.Count == 8, $"实际 {GameDatabase.Minds.Count}");
             Check("功法数量=5", GameDatabase.ArtBooks.Count == 5, $"实际 {GameDatabase.ArtBooks.Count}");
             Check("身法数量=1", GameDatabase.MovementArts.Count == 1, $"实际 {GameDatabase.MovementArts.Count}");
@@ -160,7 +161,7 @@ namespace Xiangxia.Greybox.Editor
             foreach (var kv in GameDatabase.Moves)
                 if (kv.Value.AllowedCategory == WeaponCategory.Sword && !kv.Value.IsUniversal)
                     swordShapes.Add(kv.Value.Shape);
-            Check("L2 剑的三个专属招式形状互不相同", swordShapes.Count == 3,
+            Check("L2 剑的专属招式形状互不相同", swordShapes.Count >= 3,
                 $"剑专属招式覆盖 {swordShapes.Count} 种形状");
 
             // 中文形状名：HUD 印的是给人看的词，不是枚举名
@@ -596,6 +597,67 @@ namespace Xiangxia.Greybox.Editor
             UnityEngine.Object.DestroyImmediate(bootGo);
         }
 
+
+        // L5.5《增味》：内容广度。只看「够不够用」——每把武器四个招式槽填得满、形状分得开、
+        // 功法槽位合法、所有 id 可达。数值平衡不在这里判断（那是 L7 的事）。
+        private static void TestContentBreadth()
+        {
+            Check("L5.5 招式数量到位", GameDatabase.Moves.Count >= 12,
+                $"当前 {GameDatabase.Moves.Count} 个招式（目标 12~14+）");
+            Check("L5.5 武器含拳类",
+                GameDatabase.Weapons.ContainsKey("fist") &&
+                GameDatabase.Weapons["fist"].Category == WeaponCategory.Fist,
+                "崩山拳应为 Fist 类，拳诀才配得到武器");
+
+            int badWeapon = 0;
+            string weaponDetail = "";
+            foreach (var w in GameDatabase.Weapons.Values)
+            {
+                int n = 0;
+                var shapes = new HashSet<DamageShape>();
+                foreach (var mv in GameDatabase.Moves.Values)
+                {
+                    if (mv.IsUniversal || mv.AllowedCategory != w.Category) continue;
+                    n++;
+                    shapes.Add(mv.Shape);
+                }
+                if (n < 4 || shapes.Count < 3)
+                {
+                    badWeapon++;
+                    weaponDetail += $"{w.Name}:{n}招/{shapes.Count}形 ";
+                }
+            }
+            Check("L5.5 每把武器专属招式≥4 且形状≥3", badWeapon == 0,
+                weaponDetail == "" ? $"{GameDatabase.Weapons.Count} 把武器全部达标" : weaponDetail);
+
+            int badBook = 0;
+            string bookDetail = "";
+            foreach (var b in GameDatabase.ArtBooks.Values)
+            {
+                if (b.MoveIds.Count == 0 || b.MoveIds.Count > 4)
+                {
+                    badBook++;
+                    bookDetail += $"{b.Name}({b.MoveIds.Count}招) ";
+                }
+                foreach (var id in b.MoveIds)
+                    if (!GameDatabase.Moves.ContainsKey(id)) { badBook++; bookDetail += "坏招式id:" + id + " "; }
+                foreach (var id in b.MindIds)
+                    if (!GameDatabase.Minds.ContainsKey(id)) { badBook++; bookDetail += "坏心法id:" + id + " "; }
+            }
+            Check("L5.5 功法槽位合法（1~4 且 id 可达）", badBook == 0,
+                bookDetail == "" ? $"{GameDatabase.ArtBooks.Count} 本功法全部合法" : bookDetail);
+
+            // 泛用招式必须三类武器都吃得到，否则某把武器会无招可用。
+            int universal = 0;
+            foreach (var mv in GameDatabase.Moves.Values)
+                if (mv.IsUniversal) universal++;
+            bool universalFitsAll = true;
+            foreach (var w in GameDatabase.Weapons.Values)
+                if (!GameDatabase.Moves["basic"].Fits(w.Category)) universalFitsAll = false;
+            Check("L5.5 泛用招式覆盖所有武器类别", universal >= 2 && universalFitsAll,
+                $"泛用 {universal} 个，basic 适配全部类别={universalFitsAll}");
+        }
+
         private static void TestCategoryMatching()
         {
             var slash = GameDatabase.Moves["slashi"];
@@ -623,8 +685,9 @@ namespace Xiangxia.Greybox.Editor
                 "青冥剑经 → 青锋剑");
             Check("高阶棍谱自动配棍", GameDatabase.PreferredWeaponIdForBook("book_staff_high") == "staff",
                 "震山棍谱 → 玄木棍");
-            Check("拳诀无对应武器返回空", GameDatabase.PreferredWeaponIdForBook("book_fist") == null,
-                "灰盒暂无拳类武器，应保留原武器并用泛用招式");
+            // L5.5 起拳诀有专属武器，不再是「无对应武器」的占位书。
+            Check("拳诀自动配拳", GameDatabase.PreferredWeaponIdForBook("book_fist") == "fist",
+                $"寸劲拳诀 → {GameDatabase.PreferredWeaponIdForBook("book_fist") ?? "(null)"}");
         }
 
         private static void TestMindAreaDelta()

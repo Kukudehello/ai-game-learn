@@ -433,6 +433,7 @@ namespace Xiangxia.Greybox
             if (Input.GetKeyDown(KeyCode.Alpha1)) SelectWeapon("sword");
             if (Input.GetKeyDown(KeyCode.Alpha2)) SelectWeapon("staff");
             if (Input.GetKeyDown(KeyCode.Alpha3)) SelectWeapon("club");
+            if (Input.GetKeyDown(KeyCode.Alpha4)) SelectWeapon("fist");
 
             if (Input.GetKeyDown(KeyCode.Q)) SelectMoveSlot(0);
             if (Input.GetKeyDown(KeyCode.W)) SelectMoveSlot(1);
@@ -945,7 +946,7 @@ namespace Xiangxia.Greybox
 
             string controls = "【操作】\n" + HudControls();
 
-            string text = "仙侠横板 roguelite 灰盒 v0.38\n" +
+            string text = "仙侠横板 roguelite 灰盒 v0.39\n" +
                 "──────────────────────\n" +
                 state + "\n" + hit + "\n" + run + "\n" + controls;
 
@@ -983,7 +984,7 @@ namespace Xiangxia.Greybox
                 $"跳跃中+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, false, true):F0} 格\n" +
                 "空格        释放（给功法加经验）\n" +
                 "Q W E R     切 4 个招式槽\n" +
-                "1 / 2 / 3   切剑 / 棍 / 棒\n" +
+                "1 / 2 / 3 / 4   切剑 / 棍 / 棒 / 拳\n" +
                 "Tab         切功法（自动切对应武器）\n" +
                 "X           光标切库存心法 | C / V 装 / 卸\n" +
                 "N           清场后进下一层\n" +
