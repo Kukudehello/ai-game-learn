@@ -10,9 +10,25 @@ using UnityEngine;
 namespace Xiangxia.Greybox
 {
     public enum WeaponCategory { Sword, Staff, Fist }
-    public enum DamageShape { Horizontal, Point }
+    // L2《变法》：四种破坏轮廓。招式靠形状区分，不再只差数值倍率。
+    public enum DamageShape { Horizontal, Point, Vertical, Blast }
     public enum MindType { Universal, Exclusive, Conflicting }
     public enum MindSlot { Both, Book, Art } // 可装范围：通用两边/专用单边/互斥两边
+
+    // 形状的中文名：HUD 与验收清单都要给玩家看得懂的词，不要把枚举名印出去。
+    public static class ShapeLabel
+    {
+        public static string Of(DamageShape shape)
+        {
+            switch (shape)
+            {
+                case DamageShape.Horizontal: return "横条";
+                case DamageShape.Vertical: return "竖列";
+                case DamageShape.Blast: return "圆形";
+                default: return "点";
+            }
+        }
+    }
 
     // 灰盒视觉：角色相对地形格缩小，画面更接近 Noita / 死亡细胞的世界占比。
     // 只影响 SpriteRenderer 缩放，不改变格子坐标、移动距离与命中判定。
@@ -196,12 +212,12 @@ namespace Xiangxia.Greybox
             // 横斩/横扫/剑气/旋棍 = 水平条带；刺击/戳击/泛击/爆劲 = 点状。
             Moves["slashi"]  = new MoveDef("slashi", "横斩", 1.0f, 4, DamageShape.Horizontal, WeaponCategory.Sword);
             Moves["pierce"]  = new MoveDef("pierce", "刺击", 1.8f, 1, DamageShape.Point, WeaponCategory.Sword);
-            Moves["cleave"]  = new MoveDef("cleave", "剑气", 1.3f, 3, DamageShape.Horizontal, WeaponCategory.Sword);
+            Moves["cleave"]  = new MoveDef("cleave", "剑气", 1.3f, 3, DamageShape.Vertical, WeaponCategory.Sword);
             Moves["sweep"]   = new MoveDef("sweep", "横扫", 0.9f, 8, DamageShape.Horizontal, WeaponCategory.Staff);
             Moves["jab"]     = new MoveDef("jab", "戳击", 1.7f, 1, DamageShape.Point, WeaponCategory.Staff);
-            Moves["whirl"]   = new MoveDef("whirl", "旋棍", 1.1f, 6, DamageShape.Horizontal, WeaponCategory.Staff);
+            Moves["whirl"]   = new MoveDef("whirl", "旋棍", 1.1f, 6, DamageShape.Blast, WeaponCategory.Staff);
             Moves["basic"]   = new MoveDef("basic", "泛击", 1.0f, 2, DamageShape.Point, WeaponCategory.Sword, universal: true);
-            Moves["burst"]   = new MoveDef("burst", "爆劲", 2.0f, 1, DamageShape.Point, WeaponCategory.Sword, universal: true);
+            Moves["burst"]   = new MoveDef("burst", "爆劲", 2.0f, 3, DamageShape.Blast, WeaponCategory.Sword, universal: true);
 
             // 8 心法：通用为主，1 专用，1 互斥。
             // MoveDistanceBonus 只对「装在功法槽」生效：疾风 +3 为正影响，重力 -2 为负影响。

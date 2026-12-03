@@ -52,7 +52,7 @@ namespace Xiangxia.Greybox.Editor
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.34（L1 通脉：敌人跨 1 格台阶与坑）===",
+                "=== 灰盒逻辑自测 v0.35（L2 变法：四种破坏形状）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -100,6 +100,89 @@ namespace Xiangxia.Greybox.Editor
             var pCells = DestructibleTerrain.ShapeCells(5, 3, DamageShape.Point, 1);
             Check("点状形状只占一格", pCells.Count == 1 && pCells[0].x == 5 && pCells[0].y == 3,
                 $"覆盖 {pCells.Count} 格，中心 (5,3)");
+
+            // ===== L2《变法》：四种轮廓必须真的不一样 =====
+            // 竖列：同一列、纵向连续
+            var vCells = ParticleSandbox.ParticleGrid.ShapeCells(5, 3,
+                ParticleSandbox.DamageShape.Vertical, 3, 0, 0);
+            bool vSameCol = true, vContiguous = true;
+            for (int i = 0; i < vCells.Count; i++)
+            {
+                if (vCells[i].X != 5) vSameCol = false;
+                if (i > 0 && vCells[i].Y != vCells[i - 1].Y + 1) vContiguous = false;
+            }
+            Check("L2 竖列只占一列且纵向连续",
+                vCells.Count == 3 && vSameCol && vContiguous,
+                $"{vCells.Count} 格，列={string.Join(",", vCells.ConvertAll(c => c.X))}");
+
+            // 竖列朝下：从落点向下延伸（网格 y 增大）
+            var vDown = ParticleSandbox.ParticleGrid.ShapeCells(5, 3,
+                ParticleSandbox.DamageShape.Vertical, 3, 0, 1);
+            Check("L2 竖列朝下从落点向下延伸",
+                vDown.Count == 3 && vDown[0].X == 5 && vDown[0].Y == 3 &&
+                vDown[2].X == 5 && vDown[2].Y == 5,
+                $"首 {vDown[0].X},{vDown[0].Y} 末 {vDown[2].X},{vDown[2].Y}");
+
+            // 圆形：格数对得上、跨行跨列（不是一条线），且离中心不会太远
+            var bCells = ParticleSandbox.ParticleGrid.ShapeCells(5, 3,
+                ParticleSandbox.DamageShape.Blast, 6, 0, 0);
+            bool bSpansRows = false, bSpansCols = false, bNear = true;
+            foreach (var c in bCells)
+            {
+                if (c.Y != 3) bSpansRows = true;
+                if (c.X != 5) bSpansCols = true;
+                if (Math.Abs(c.X - 5) > 2 || Math.Abs(c.Y - 3) > 2) bNear = false;
+            }
+            Check("L2 圆形跨行跨列且不散开",
+                bCells.Count == 6 && bSpansRows && bSpansCols && bNear,
+                $"{bCells.Count} 格，跨行={bSpansRows} 跨列={bSpansCols}");
+
+            // 数据层：8 个招式必须覆盖 4 种形状，否则「换招式」还是只差数值
+            var shapeSet = new System.Collections.Generic.HashSet<DamageShape>();
+            var shapeCount = new System.Collections.Generic.Dictionary<DamageShape, int>();
+            foreach (var kv in GameDatabase.Moves)
+            {
+                shapeSet.Add(kv.Value.Shape);
+                if (!shapeCount.ContainsKey(kv.Value.Shape)) shapeCount[kv.Value.Shape] = 0;
+                shapeCount[kv.Value.Shape]++;
+            }
+            int nH = shapeCount.ContainsKey(DamageShape.Horizontal) ? shapeCount[DamageShape.Horizontal] : 0;
+            int nP = shapeCount.ContainsKey(DamageShape.Point) ? shapeCount[DamageShape.Point] : 0;
+            int nV = shapeCount.ContainsKey(DamageShape.Vertical) ? shapeCount[DamageShape.Vertical] : 0;
+            int nB = shapeCount.ContainsKey(DamageShape.Blast) ? shapeCount[DamageShape.Blast] : 0;
+            Check("L2 八招式覆盖四种形状", shapeSet.Count == 4,
+                $"横条{nH} 点{nP} 竖列{nV} 圆形{nB}");
+
+            // 同一把剑的三个招式轮廓必须互不相同，否则玩家感觉不到换招
+            var swordShapes = new System.Collections.Generic.HashSet<DamageShape>();
+            foreach (var kv in GameDatabase.Moves)
+                if (kv.Value.AllowedCategory == WeaponCategory.Sword && !kv.Value.IsUniversal)
+                    swordShapes.Add(kv.Value.Shape);
+            Check("L2 剑的三个专属招式形状互不相同", swordShapes.Count == 3,
+                $"剑专属招式覆盖 {swordShapes.Count} 种形状");
+
+            // 中文形状名：HUD 印的是给人看的词，不是枚举名
+            Check("L2 形状中文名齐全",
+                ShapeLabel.Of(DamageShape.Horizontal) == "横条" &&
+                ShapeLabel.Of(DamageShape.Point) == "点" &&
+                ShapeLabel.Of(DamageShape.Vertical) == "竖列" &&
+                ShapeLabel.Of(DamageShape.Blast) == "圆形",
+                $"{ShapeLabel.Of(DamageShape.Horizontal)}/{ShapeLabel.Of(DamageShape.Point)}/" +
+                $"{ShapeLabel.Of(DamageShape.Vertical)}/{ShapeLabel.Of(DamageShape.Blast)}");
+
+            // 命中范围：竖列打得着正上方的敌人、打不着侧面的；圆形打得着斜上方、打不着远处
+            Check("L2 竖列命中正上方",
+                CombatSystem.InAttackRange8(10f, 4f, 10f, 6f, DamageShape.Vertical, 3f, 0, 1),
+                "同列 y+2");
+            Check("L2 竖列不命中侧面",
+                !CombatSystem.InAttackRange8(10f, 4f, 12f, 4f, DamageShape.Vertical, 3f, 0, 1),
+                "横向偏 2 格");
+            Check("L2 圆形命中斜上方",
+                CombatSystem.InAttackRange8(10f, 4f, 11f, 5f, DamageShape.Blast, 2f, 1, 0),
+                "距离 1.4 < 半径 2");
+            Check("L2 圆形不命中远处",
+                !CombatSystem.InAttackRange8(10f, 4f, 14f, 4f, DamageShape.Blast, 2f, 1, 0),
+                "距离 4 > 半径 2");
         }
 
         private static void TestMindTypes()

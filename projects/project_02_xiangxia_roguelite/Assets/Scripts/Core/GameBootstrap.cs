@@ -691,7 +691,7 @@ namespace Xiangxia.Greybox
             }
 
             // 信息分层：破坏/伤害留在结果行，命中与击杀单独一行，避免一行塞满看不过来。
-            _lastResult = $"{weapon.Name} + {move.Name}({move.Shape}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken} 积累 {_lastDamaged} 硬化 {_lastHardened} 凹陷 {_lastDents}{propInfo}{levelInfo}";
+            _lastResult = $"{weapon.Name} + {move.Name}({ShapeLabel.Of(move.Shape)}) | 伤害 {density.EffectiveDamage:F1} / 面积 {density.Area:F0} = 劲压 {density.Density:F1} | 破土 {soilBreak} / 破金铁 {metalBreak} | 碎块 {_lastBroken} 积累 {_lastDamaged} 硬化 {_lastHardened} 凹陷 {_lastDents}{propInfo}{levelInfo}";
             _lastCombat = enemyHits > 0
                 ? $"命中 {enemyHits} 敌 杀 {enemyKills} 得经验 {killExp:F0} | 剩余敌 {AliveEnemies()}"
                 : $"未命中敌人 | 剩余敌 {AliveEnemies()}";
@@ -906,7 +906,7 @@ namespace Xiangxia.Greybox
                 $"朝向: ({_player.FacingX},{_player.FacingY}) | 地面 y={(_particleTerrain == null ? 0 : ParticleTerrain.GroundY)}\n" +
                 $"关卡: {MapLevelLabel()} | 血量: {_player.Hp:F0}/{CombatSystem.PlayerMaxHp:F0} | 敌: {AliveEnemies()} | 击杀: {_kills}\n" +
                 $"武器: {weapon.Name} | 功法: {book.Name}\n" +
-                $"招式: {move.Name} ({move.Shape})\n" +
+                $"招式: {move.Name} ({ShapeLabel.Of(move.Shape)})\n" +
                 $"功法心法: {bookMinds} → 招式×{_loadout.BookMultiplier():F2}\n" +
                 $"身法: 固定+{fixedArt:F1} 功法心法影响{artAddText} → 实际+{_player.CurrentArtBonus:F1}（自身不插心法）\n" +
                 (string.IsNullOrEmpty(influence) ? "" : $"心法影响身法: {influence}\n") +

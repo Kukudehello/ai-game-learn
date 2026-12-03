@@ -20,13 +20,21 @@ namespace Xiangxia.Greybox
             return "enemy_clay";
         }
 
-        // 横斩=一条水平带；刺击=中心附近一点。facing 为 1/-1，0 表示左右都算。
+        // 横斩=一条水平带；刺击=中心附近一点；竖列=一条竖线；圆形=以落点为心的一圈。
         public static bool InAttackRange(float ax, float ay, float tx, float ty,
             DamageShape shape, float reach, int facing)
         {
+            float dx = tx - ax;
+            float dy = ty - ay;
+
+            // L2：竖列与圆形单独判，不能再复用水平带。
+            if (shape == DamageShape.Vertical)
+                return Mathf.Abs(dx) <= RowTolerance && Mathf.Abs(dy) <= reach;
+            if (shape == DamageShape.Blast)
+                return dx * dx + dy * dy <= reach * reach;
+
             if (Mathf.Abs(ay - ty) > RowTolerance) return false;
 
-            float dx = tx - ax;
             if (shape == DamageShape.Point)
                 return Mathf.Abs(dx) <= PointTolerance;
 
@@ -42,6 +50,18 @@ namespace Xiangxia.Greybox
         {
             float dx = tx - ax;
             float dy = ty - ay;
+
+            // 竖列：横向贴身，纵向按 reach 延伸；朝上/朝下时只算那一侧，不反向穿透身体。
+            if (shape == DamageShape.Vertical)
+            {
+                if (Mathf.Abs(dx) > RowTolerance) return false;
+                if (fy != 0) return dy * fy >= -RowTolerance && Mathf.Abs(dy) <= reach;
+                return Mathf.Abs(dy) <= reach;
+            }
+            // 圆形：落点周围的圆，与朝向无关。
+            if (shape == DamageShape.Blast)
+                return dx * dx + dy * dy <= reach * reach;
+
             if (shape == DamageShape.Point)
                 return Mathf.Abs(dx) <= PointTolerance && Mathf.Abs(dy) <= PointTolerance;
 

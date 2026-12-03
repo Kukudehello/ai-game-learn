@@ -274,6 +274,41 @@ namespace Xiangxia.Greybox.Editor
                 }
             }
 
+            // L2《变法》：同一批土墙，四种轮廓各打一次，看破坏形状是不是真的不一样。
+            // 横条削一层、点打一个洞、竖列打一口井、圆形炸一个坑。
+            if (cam != null && liveTerrain != null)
+            {
+                var l2Grid = Field(liveTerrain, "_grid");
+                var l2Set = l2Grid == null ? null : l2Grid.GetType().GetMethod("Set");
+                if (l2Set != null)
+                {
+                    for (int x = 20; x <= 30; x++)
+                        for (int wy = ParticleTerrain.GroundY - 3; wy <= ParticleTerrain.GroundY + 2; wy++)
+                            l2Set.Invoke(l2Grid, new object[]
+                            {
+                                x, ParticleTerrain.WorldToGridY(wy, liveTerrain.Height),
+                                ParticleSandbox.Particle.Soil()
+                            });
+                    Invoke(liveTerrain, "Refresh");
+
+                    int rowY = ParticleTerrain.GroundY;
+                    liveTerrain.ApplyImpact(21, rowY, 10f, DamageShape.Horizontal, 4, 1, 0);
+                    liveTerrain.ApplyImpact(24, rowY, 10f, DamageShape.Point, 1, 1, 0);
+                    liveTerrain.ApplyImpact(26, rowY, 10f, DamageShape.Vertical, 3, 0, 1);
+                    liveTerrain.ApplyImpact(29, rowY, 10f, DamageShape.Blast, 6, 1, 0);
+                    // 碎屑是亮黄的，会把洞填满、看不出轮廓。把碎屑推到老化到期清空，
+                    // 剩下的洞口直接露出背景色，四种形状才是「看得出来」的。
+                    for (int i = 0; i <= ParticleSandbox.ParticleGrid.DebrisLifetime; i++)
+                        liveTerrain.StepDebrisLife();
+
+                    cam.orthographicSize = 4f;
+                    cam.transform.position = new Vector3(25f, ParticleTerrain.GroundY, -10f);
+                    Update(boot);
+                    Capture(boot, "12_四种破坏轮廓");
+                    Debug.Log($"L2_SHAPES 剩余碎屑={liveTerrain.DebrisCount}");
+                }
+            }
+
             Debug.Log("SHOTS 完成：" + _dir);
         }
 

@@ -9,7 +9,9 @@ using System.Collections.Generic;
 namespace ParticleSandbox
 {
     public enum ParticleKind { Empty, Soil, Metal, Debris, Bedrock }
-    public enum DamageShape { Horizontal, Point }
+    // 破坏轮廓（L2《变法》）：横条削一层、点打一个洞、竖列打一口井、圆形炸一个坑。
+    // 招式之间必须靠形状分得开，否则 8 个招式只剩数值倍率的区别。
+    public enum DamageShape { Horizontal, Point, Vertical, Blast }
 
     public sealed class Particle
     {
@@ -134,6 +136,45 @@ namespace ParticleSandbox
             }
 
             int n = Math.Max(1, coverCells);
+
+            // 圆形爆点：以落点为圆心，按「离中心近」优先取满 n 格。
+            // 直接取一个 r×r 方框会变成方块，所以按平方距离排序后截断。
+            if (shape == DamageShape.Blast)
+            {
+                var pool = new List<Coord>();
+                for (int r = 1; r <= 6 && pool.Count < n; r++)
+                {
+                    pool.Clear();
+                    for (int dy = -r; dy <= r; dy++)
+                        for (int dx = -r; dx <= r; dx++)
+                            if (dx * dx + dy * dy <= r * r + 1) pool.Add(new Coord(cx + dx, cy + dy));
+                }
+                pool.Sort((a, b) =>
+                {
+                    int da = (a.X - cx) * (a.X - cx) + (a.Y - cy) * (a.Y - cy);
+                    int db = (b.X - cx) * (b.X - cx) + (b.Y - cy) * (b.Y - cy);
+                    return da.CompareTo(db);
+                });
+                for (int i = 0; i < n && i < pool.Count; i++) cells.Add(pool[i]);
+                if (cells.Count == 0) cells.Add(new Coord(cx, cy));
+                return cells;
+            }
+
+            // 竖列：顺着攻击方向往下/往上打一口井。水平朝向时没有纵向分量，
+            // 就以落点为中心上下摊开，保证「竖劈一道」在任何朝向下都是竖的。
+            if (shape == DamageShape.Vertical)
+            {
+                if (dirY != 0)
+                {
+                    for (int i = 0; i < n; i++) cells.Add(new Coord(cx + dirX * i, cy + dirY * i));
+                }
+                else
+                {
+                    int vStart = cy - (n - 1) / 2;
+                    for (int i = 0; i < n; i++) cells.Add(new Coord(cx, vStart + i));
+                }
+                return cells;
+            }
 
             // 纵向或斜向：从落点顺着攻击方向延伸，形成一列（斜向则为一条斜线）。
             if (dirY != 0)

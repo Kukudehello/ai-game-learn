@@ -208,9 +208,14 @@ namespace Xiangxia.Greybox
 
             int gx = worldX;
             int gy = WorldToGridY(worldY, Height);
-            var particleShape = shape == DamageShape.Horizontal
-                ? ParticleSandbox.DamageShape.Horizontal
-                : ParticleSandbox.DamageShape.Point;
+            ParticleSandbox.DamageShape particleShape;
+            switch (shape)
+            {
+                case DamageShape.Vertical: particleShape = ParticleSandbox.DamageShape.Vertical; break;
+                case DamageShape.Blast: particleShape = ParticleSandbox.DamageShape.Blast; break;
+                case DamageShape.Point: particleShape = ParticleSandbox.DamageShape.Point; break;
+                default: particleShape = ParticleSandbox.DamageShape.Horizontal; break;
+            }
 
             // 世界的 y 向上为正，网格 y 向下为正：朝下劈（facingY=-1）要对应网格 +y。
             var result = _grid.ApplyImpact(gx, gy, particleShape, coverCells, impact,
