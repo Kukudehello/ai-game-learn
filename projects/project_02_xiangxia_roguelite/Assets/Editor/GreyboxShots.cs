@@ -67,7 +67,7 @@ namespace Xiangxia.Greybox.Editor
                 for (int i = 1; i <= wallLen; i++)
                     hGrid.Set(px0 + i, ParticleTerrain.WorldToGridY(bodyRow, terrain.Height),
                         ParticleSandbox.Particle.Soil());
-                Invoke(terrain, "Refresh");
+                Invoke(terrain, "RefreshDirty");
             }
             Invoke(boot, "Attack");
             Update(boot);
@@ -289,7 +289,7 @@ namespace Xiangxia.Greybox.Editor
                                 x, ParticleTerrain.WorldToGridY(wy, liveTerrain.Height),
                                 ParticleSandbox.Particle.Soil()
                             });
-                    Invoke(liveTerrain, "Refresh");
+                    Invoke(liveTerrain, "RefreshDirty");
 
                     int rowY = ParticleTerrain.GroundY;
                     liveTerrain.ApplyImpact(21, rowY, 10f, DamageShape.Horizontal, 4, 1, 0);

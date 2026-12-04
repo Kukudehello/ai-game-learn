@@ -274,14 +274,17 @@ namespace Xiangxia.Greybox
             ArtBooks[highStaff.Id] = highStaff;
 
             // 敌人候选池：村1 用土偶，族3 用妖狼，渊/宗6 用阴兵，天宫9 用星君。
-            Enemies["enemy_clay"] = new EnemyDef("enemy_clay", "土偶", 20f, 4f, 1.2f, 1.0f, 1.4f,
+            // L7《调平》只改数据：血量随层变厚（20/30/45/60），每击伤害逐层变重（5/6/9/12），
+            // 出手间隔 1.4/1.1/1.4/1.2 → 压力主要来自出手频率和只数，不靠「一刀半管血」。
+            // 经验下调（30/35/55/120）：原值让玩家在第 3 层就冲到 6 层功法，后面全是长战斗。
+            Enemies["enemy_clay"] = new EnemyDef("enemy_clay", "土偶", 20f, 5f, 1.2f, 1.0f, 1.4f,
                 30f, new Color(0.65f, 0.55f, 0.40f));
-            Enemies["enemy_wolf"] = new EnemyDef("enemy_wolf", "妖狼", 45f, 8f, 2.2f, 1.1f, 1.1f,
-                70f, new Color(0.75f, 0.35f, 0.30f));
-            Enemies["enemy_soldier"] = new EnemyDef("enemy_soldier", "阴兵", 90f, 13f, 1.8f, 1.2f, 0.9f,
-                130f, new Color(0.55f, 0.45f, 0.80f));
-            Enemies["enemy_star"] = new EnemyDef("enemy_star", "星君", 160f, 20f, 2.0f, 1.3f, 0.8f,
-                220f, new Color(0.85f, 0.80f, 0.35f));
+            Enemies["enemy_wolf"] = new EnemyDef("enemy_wolf", "妖狼", 30f, 6f, 2.2f, 1.1f, 1.1f,
+                35f, new Color(0.75f, 0.35f, 0.30f));
+            Enemies["enemy_soldier"] = new EnemyDef("enemy_soldier", "阴兵", 45f, 9f, 1.8f, 1.2f, 1.4f,
+                55f, new Color(0.55f, 0.45f, 0.80f));
+            Enemies["enemy_star"] = new EnemyDef("enemy_star", "星君", 60f, 12f, 2.0f, 1.3f, 1.2f,
+                120f, new Color(0.85f, 0.80f, 0.35f));
 
             // 身法：不再插心法，位移加成固定在载体上；功法槽的互斥心法仍可削弱它。
             var art = new MovementArtDef("art_cloud", "游云身法");

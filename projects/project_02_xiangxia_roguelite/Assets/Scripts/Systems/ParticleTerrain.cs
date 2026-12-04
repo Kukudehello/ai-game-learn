@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 
 // 主项目粒子地形适配层：把独立沙盒的 ParticleGrid 接进灰盒世界坐标。
@@ -12,6 +13,36 @@ namespace Xiangxia.Greybox
         private ParticleSandbox.ParticleGrid _grid;
         private Texture2D _texture;
         private SpriteRenderer _renderer;
+
+        // ── 渲染缓冲与脏区（L8《承重》）──────────────────────────────────────
+        // 旧实现每次刷新逐格 SetPixel 全图（6144 次 native 调用），一次攻击只动几格却要
+        // 付整张图的代价。现在把像素维护在自己的 Color32[] 里，只重画脏格，最后一次性
+        // SetPixels32 + Apply。像素结果与全量重绘逐像素一致（自测有断言）。
+        private Color32[] _pixels;
+        private int _pixelsW;
+        private int _pixelsH;
+        private int _inset;   // 格内留边：中间 span×span 是实心块，其余透明，形成颗粒感
+        private int _span;
+        private readonly List<ParticleSandbox.Coord> _dirtyScratch = new List<ParticleSandbox.Coord>(256);
+        private static readonly Stopwatch Watch = new Stopwatch();
+
+        // 渲染统计（L8 预算基线用；只读）。单位 ms 为 CPU 侧耗时，不含 GPU 呈现。
+        public int RefreshCalls { get; private set; }
+        public long RefreshCellsPainted { get; private set; }
+        public int LastRefreshCells { get; private set; }
+        public double LastRefreshMs { get; private set; }
+        public double MaxRefreshMs { get; private set; }
+        public double TotalRefreshMs { get; private set; }
+
+        public void ResetRenderStats()
+        {
+            RefreshCalls = 0;
+            RefreshCellsPainted = 0;
+            LastRefreshCells = 0;
+            LastRefreshMs = 0;
+            MaxRefreshMs = 0;
+            TotalRefreshMs = 0;
+        }
 
         public int Width { get; private set; }
         public int Height { get; private set; }
@@ -183,7 +214,14 @@ namespace Xiangxia.Greybox
                 }
             }
 
-            _texture = new Texture2D(width * PixelsPerCell, height * PixelsPerCell, TextureFormat.RGBA32, false);
+            _pixelsW = width * PixelsPerCell;
+            _pixelsH = height * PixelsPerCell;
+            _pixels = new Color32[_pixelsW * _pixelsH];
+            _inset = Mathf.RoundToInt((PixelsPerCell * (1f - GreyboxVisual.TerrainPixelScale)) / 2f);
+            _span = PixelsPerCell - 2 * _inset;
+            _dirtyScratch.Clear();
+
+            _texture = new Texture2D(_pixelsW, _pixelsH, TextureFormat.RGBA32, false);
             _texture.filterMode = FilterMode.Point;
             _texture.wrapMode = TextureWrapMode.Clamp;
 
@@ -197,7 +235,7 @@ namespace Xiangxia.Greybox
                 new Vector2(0.5f, 0.5f), PixelsPerCell);
             _renderer.sortingOrder = 0;
 
-            Refresh();
+            RefreshAll();
         }
 
         public ParticleSandbox.ImpactResult ApplyImpact(int worldX, int worldY, float impact,
@@ -224,7 +262,7 @@ namespace Xiangxia.Greybox
             LastDamaged = result.Damaged;
             LastHardened = result.Hardened;
             LastDents = result.Dents;
-            Refresh();
+            RefreshDirty();
             return result;
         }
 
@@ -232,7 +270,7 @@ namespace Xiangxia.Greybox
         {
             if (_grid == null) return 0;
             int moved = _grid.StepGravity();
-            if (moved > 0) Refresh();
+            if (moved > 0) RefreshDirty();
             return moved;
         }
 
@@ -241,12 +279,13 @@ namespace Xiangxia.Greybox
         public int StepDebrisLife()
         {
             if (_grid == null) return 0;
-            // 只要有碎屑在场就重画：颜色是随 Age 连续变化的，这一拍没消失也必须更新，
-            // 否则淡出要到「消失那一拍」才突然出现，前 1.4 秒一直亮黄（截图实测踩过）。
-            bool hadDebris = _grid.CountDebris() > 0;
+            // 碎屑颜色随 Age 连续变化，这一拍没消失也必须更新，否则淡出要到「消失那一拍」
+            // 才突然出现，前 1.4 秒一直亮黄（截图实测踩过）。
+            // Age++ 在网格里已逐格标脏，因此这里不再需要先 CountDebris 全表扫描：
+            // 没有碎屑 → 没有脏格 → RefreshDirty 直接返回。
             int removed = _grid.StepDebrisLife();
             LastDebrisCleared = removed;
-            if (hadDebris) Refresh();
+            RefreshDirty();
             return removed;
         }
 
@@ -318,31 +357,81 @@ namespace Xiangxia.Greybox
                 255);
         }
 
-        private void Refresh()
+        // 把一格的 4×4 像素写进 CPU 缓冲：先清成透明，再画中心缩小的方块。
+        // 每格必须整块重写（含边框），否则上次残留的实心像素会在格子变空后留下来。
+        private void PaintCell(int x, int worldY)
+        {
+            int gridY = WorldToGridY(worldY, Height);
+            var p = _grid.At(x, gridY);
+            var color = ColorFor(p);
+
+            int baseX = x * PixelsPerCell;
+            int baseY = worldY * PixelsPerCell;
+            var clear = new Color32(0, 0, 0, 0);
+
+            for (int dy = 0; dy < PixelsPerCell; dy++)
+            {
+                int row = (baseY + dy) * _pixelsW + baseX;
+                for (int dx = 0; dx < PixelsPerCell; dx++)
+                    _pixels[row + dx] = clear;
+            }
+
+            if (color.a == 0) return; // 空格：清完就走，省掉实心块写入
+            for (int dy = _inset; dy < _inset + _span; dy++)
+            {
+                int row = (baseY + dy) * _pixelsW + baseX;
+                for (int dx = _inset; dx < _inset + _span; dx++)
+                    _pixels[row + dx] = color;
+            }
+        }
+
+        private void UploadPixels(int cells)
+        {
+            Watch.Stop();
+            double ms = Watch.Elapsed.TotalMilliseconds;
+            _texture.SetPixels32(_pixels);
+            _texture.Apply(false);
+
+            RefreshCalls++;
+            RefreshCellsPainted += cells;
+            LastRefreshCells = cells;
+            LastRefreshMs = ms;
+            TotalRefreshMs += ms;
+            if (ms > MaxRefreshMs) MaxRefreshMs = ms;
+        }
+
+        // 全量重绘：初始化、以及自测「脏区结果与全量一致」的对照组用。
+        public void RefreshAll()
         {
             if (_texture == null || _grid == null) return;
-            var clear = new Color32(0, 0, 0, 0);
-            // 先整体清空（破坏后要擦掉旧像素），再逐格画中心缩小方块。
-            for (int py = 0; py < _texture.height; py++)
-                for (int px = 0; px < _texture.width; px++)
-                    _texture.SetPixel(px, py, clear);
-
-            int inset = (int)Mathf.Round((PixelsPerCell * (1f - GreyboxVisual.TerrainPixelScale)) / 2f);
-            int span = PixelsPerCell - 2 * inset;
+            Watch.Restart();
             for (int gy = 0; gy < Height; gy++)
             {
                 int worldY = GridToWorldY(gy, Height);
-                for (int x = 0; x < Width; x++)
-                {
-                    var color = ColorFor(_grid.At(x, gy));
-                    int baseX = x * PixelsPerCell;
-                    int baseY = worldY * PixelsPerCell;
-                    for (int dy = inset; dy < inset + span; dy++)
-                        for (int dx = inset; dx < inset + span; dx++)
-                            _texture.SetPixel(baseX + dx, baseY + dy, color);
-                }
+                for (int x = 0; x < Width; x++) PaintCell(x, worldY);
             }
-            _texture.Apply(false);
+            UploadPixels(Width * Height);
+            _grid.ClearDirty();
+        }
+
+        // 脏区重绘：只重画自上次刷新以来被改过的格。没有脏格就什么都不做
+        // （重力步进绝大多数拍是这种情况，等于零成本）。
+        private void RefreshDirty()
+        {
+            if (_texture == null || _grid == null) return;
+            int cells = _grid.DirtyCount;
+            if (cells == 0) return;
+
+            Watch.Restart();
+            _dirtyScratch.Clear();
+            _grid.CopyDirtyTo(_dirtyScratch);
+            for (int i = 0; i < _dirtyScratch.Count; i++)
+            {
+                var c = _dirtyScratch[i];
+                PaintCell(c.X, GridToWorldY(c.Y, Height));
+            }
+            UploadPixels(cells);
+            _grid.ClearDirty();
         }
     }
 }

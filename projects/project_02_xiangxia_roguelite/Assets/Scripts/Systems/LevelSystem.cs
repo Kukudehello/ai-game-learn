@@ -26,7 +26,9 @@ namespace Xiangxia.Greybox
             new LevelDef("village", "村", 1, 3),
             new LevelDef("clan", "族", 3, 4),
             new LevelDef("abyss", "渊", 6, 5),
-            new LevelDef("sect", "宗", 6, 5),
+            // 宗与渊同用阴兵；只数 5→7 是 L7 调平的结果：玩家到这里功法已到 6 层左右、
+            // 单只 45 血只够 2-3 下，靠只数拉开压力，否则第 4 层会掉到比第 3 层还轻松。
+            new LevelDef("sect", "宗", 6, 7),
             new LevelDef("palace", "天宫", 9, 6)
         };
 

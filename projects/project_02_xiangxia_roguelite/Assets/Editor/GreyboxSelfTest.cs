@@ -43,6 +43,8 @@ namespace Xiangxia.Greybox.Editor
             TestPreservationVisibility();
             TestOfferChoiceFlow();
             TestHudLayout();
+            TestL6Fixes();
+            TestDifficultyCurve();
             TestFullRunScript();
             TestContentBreadth();
             TestCultivation();
@@ -50,12 +52,13 @@ namespace Xiangxia.Greybox.Editor
             TestDefaultModeAcceptance();
             TestDatabaseIntegrity();
             TestParticleTerrain();
+            TestDirtyRect();
             TestParticlePerformance();
             TestFacingAndLayeredTerrain();
 
             var report = new List<string>
             {
-                "=== 灰盒逻辑自测 v0.39（L5.5 增味：4 武器 16 招式）===",
+                "=== 灰盒逻辑自测 v0.42（L8 承重：地形脏区重绘 + 渲染统计）===",
                 $"时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"通过: {_pass}, 失败: {_fail}",
                 ""
@@ -505,6 +508,118 @@ namespace Xiangxia.Greybox.Editor
         }
 
 
+        // L6《试炼》第一轮人工验收的两条反馈（D03 / F1）落成断言，防止回退：
+        // 1) 三选一候选没编号，玩家分不清「按 2」是哪一本，读成「按 1 和按 2 一样」；
+        // 2) 调试块原来接在主 HUD 末尾，小 Game 视图里被裁掉，表现成「按了 F1 没有提示」。
+        // 顺带把「武器与功法不同类就切不过去」和「一局只带一本时 Tab 无对象」钉成口径。
+        private static void TestL6Fixes()
+        {
+            var bootGo = new GameObject("L6FixBoot");
+            var boot = bootGo.AddComponent<GameBootstrap>();
+            var t = boot.GetType();
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            t.GetMethod("Start", F).Invoke(boot, null);
+            t.GetMethod("UpdateHud", F).Invoke(boot, null);
+
+            var choices = (List<string>)t.GetField("_offerChoices", F).GetValue(boot);
+            string runStatus = (string)t.GetField("_runStatus", F).GetValue(boot);
+            Check("L6 候选列表带编号",
+                runStatus.Contains("1) ") && choices.Count > 1 && runStatus.Contains($"2) {GameDatabase.ArtBooks[choices[1]].Name}"),
+                runStatus);
+
+            var hud = t.GetField("_hudText", F).GetValue(boot) as UnityEngine.UI.Text;
+            var debug = t.GetField("_debugText", F).GetValue(boot) as UnityEngine.UI.Text;
+            Check("L6 调试块独立成组件", debug != null, debug == null ? "取不到 _debugText" : "已独立");
+            var dbgRect = debug == null ? null : debug.rectTransform;
+            bool bottomLeft = dbgRect != null &&
+                Mathf.Approximately(dbgRect.anchorMin.x, 0f) && Mathf.Approximately(dbgRect.anchorMin.y, 0f) &&
+                Mathf.Approximately(dbgRect.pivot.y, 0f);
+            Check("L6 调试块钉在屏幕左下（不随主 HUD 行数被挤出）", bottomLeft,
+                dbgRect == null ? "无 rect" : $"anchorMin={dbgRect.anchorMin} pivot={dbgRect.pivot}");
+            bool debugHidden = debug != null && !debug.enabled;
+            Check("L6 未开 F1 时调试块不显示", debugHidden, debug == null ? "无组件" : $"enabled={debug.enabled}");
+            Check("L6 主 HUD 不含调试块",
+                hud != null && !hud.text.Contains("【调试 F1】"), hud == null ? "无 HUD" : "调试块已从主 HUD 移出");
+
+            t.GetField("_debugPanel", F).SetValue(boot, true);
+            t.GetMethod("UpdateHud", F).Invoke(boot, null);
+            string debugText = debug == null ? "" : debug.text;
+            Check("L6 开 F1 后调试块可见且有键位提示",
+                debug != null && debug.enabled && debugText.Contains("Backspace") && debugText.Contains("上次按键"),
+                $"enabled={(debug != null && debug.enabled)} 含提示={debugText.Contains("Backspace")}");
+            t.GetField("_debugPanel", F).SetValue(boot, false);
+
+            var carried = (List<string>)t.GetField("_carriedBooks", F).GetValue(boot);
+            var bookIndex = t.GetField("_bookIndex", F);
+            carried.Clear();
+            carried.Add("book_sword");
+            bookIndex.SetValue(boot, 0);
+            t.GetField("_weaponId", F).SetValue(boot, "sword");
+
+            t.GetMethod("SelectWeapon", F).Invoke(boot, new object[] { "staff" });
+            Check("L6 武器类别不符时不换武器",
+                (string)t.GetField("_weaponId", F).GetValue(boot) == "sword" &&
+                ((string)t.GetField("_lastResult", F).GetValue(boot)).Contains("无法切换"),
+                (string)t.GetField("_lastResult", F).GetValue(boot));
+
+            t.GetMethod("SelectWeapon", F).Invoke(boot, new object[] { "sword" });
+            Check("L6 同类武器可切", (string)t.GetField("_weaponId", F).GetValue(boot) == "sword",
+                (string)t.GetField("_lastResult", F).GetValue(boot));
+
+            carried.Clear();
+            carried.Add("book_staff");
+            bookIndex.SetValue(boot, 0);
+            t.GetMethod("SelectWeapon", F).Invoke(boot, new object[] { "club" });
+            Check("L6 棍诀可切玄铁棒", (string)t.GetField("_weaponId", F).GetValue(boot) == "club",
+                (string)t.GetField("_lastResult", F).GetValue(boot));
+
+            t.GetMethod("SwitchBook", F).Invoke(boot, null);
+            Check("L6 单本功法 Tab 给明确提示",
+                ((string)t.GetField("_lastResult", F).GetValue(boot)).Contains("只带 1 本"),
+                (string)t.GetField("_lastResult", F).GetValue(boot));
+
+            t.GetMethod("TryConfirmOffer", F).Invoke(boot, new object[] { 9 });
+            Check("L6 越界编号给明确提示",
+                ((string)t.GetField("_lastResult", F).GetValue(boot)).Contains("只提供"),
+                (string)t.GetField("_lastResult", F).GetValue(boot));
+
+            if (hud != null && hud.canvas != null)
+                UnityEngine.Object.DestroyImmediate(hud.canvas.gameObject);
+            UnityEngine.Object.DestroyImmediate(bootGo);
+        }
+
+
+        // L7《调平》：用只读模型（GreyboxBalance）把「每层掉血占比」钉成曲线断言。
+        // 这不是手感验收，只是防止以后改敌人数值时把曲线改回「某层白给 / 某层必死 / 层间倒挂」。
+        private static void TestDifficultyCurve()
+        {
+            var rows = GreyboxBalance.Compute();
+            Check("L7 曲线：五层都有数据", rows.Count == 5, $"实际 {rows.Count}");
+
+            var curve = "";
+            bool monotonic = true;
+            foreach (var r in rows) curve += $"{r.LayerName}{r.LossPercent:F0}% ";
+            for (int i = 1; i < rows.Count; i++)
+                if (rows[i].LossPercent + 0.5f < rows[i - 1].LossPercent) monotonic = false;
+
+            Check("L7 曲线：掉血占比单调不减", monotonic, curve.Trim());
+            Check("L7 曲线：每层在 3%–75%（不白给也不秒杀）",
+                rows.TrueForAll(r => r.LossPercent >= 3f && r.LossPercent <= 75f), curve.Trim());
+            Check("L7 曲线：天宫明显重于村（≥3 倍）",
+                rows[4].LossPercent >= rows[0].LossPercent * 3f,
+                $"村 {rows[0].LossPercent:F1}% → 天宫 {rows[4].LossPercent:F1}%");
+            Check("L7 曲线：每层清场不超过 15 秒",
+                rows.TrueForAll(r => r.ClearSeconds <= 15f),
+                string.Join(" ", rows.ConvertAll(r => $"{r.LayerName}{r.ClearSeconds:F1}s")));
+            Check("L7 曲线：单只敌人每击伤害逐层变重",
+                GameDatabase.Enemies["enemy_clay"].AttackDamage < GameDatabase.Enemies["enemy_wolf"].AttackDamage &&
+                GameDatabase.Enemies["enemy_wolf"].AttackDamage < GameDatabase.Enemies["enemy_soldier"].AttackDamage &&
+                GameDatabase.Enemies["enemy_soldier"].AttackDamage < GameDatabase.Enemies["enemy_star"].AttackDamage,
+                "5 < 6 < 9 < 12");
+        }
+
+
         // L5《成局》：把「三选一 → 清 5 层 → 通关 → 死亡重生」整条链路跑进批处理。
         // 目的不是验数值，而是验「整局会不会断」——任何一步没接上，这条脚本立刻红，
         // 不用再靠人工从头玩一遍去发现。攻击走真实的 Attack()，不直接扣血，避免绕过命中与击杀结算。
@@ -578,8 +693,8 @@ namespace Xiangxia.Greybox.Editor
 
             Check("L5 整局：五层按序推进", orderOk, "路径 " + string.Join("→", path));
             Check("L5 整局：每层都能清场", allCleared, stuckAt == "" ? "五层全部清空" : stuckAt);
-            Check("L5 整局：击杀总数对得上", totalKills == 23,
-                $"击杀 {totalKills}，五层应为 3+4+5+5+6=23");
+            Check("L5 整局：击杀总数对得上", totalKills == 25,
+                $"击杀 {totalKills}，五层应为 3+4+5+7+6=25");
             Check("L5 整局：天宫清场即通关", victory, $"victory={victory}");
 
             // 死亡 → 重生：把血量打到 0，Update 应自动结算并回到三选一。
@@ -1020,6 +1135,101 @@ namespace Xiangxia.Greybox.Editor
             Check("硬化+凹陷最深处仍与土可辨",
                 cWorst.b > cWorst.r && cWorst.g < soilColor.g - 20,
                 $"最深凹陷 {cWorst.r}/{cWorst.g}/{cWorst.b} vs 土 {soilColor.r}/{soilColor.g}/{soilColor.b}");
+        }
+
+        // ── L8《承重》：脏区重绘 ──────────────────────────────────────────────
+        // 核心验收是「脏区局部更新的纹理必须和整图全量重绘逐像素一致」。
+        // 漏标任何一格（碎屑 Age 变化、余波夯实的后格、重力搬动）都会在这里显出差异，
+        // 比肉眼看截图可靠得多。
+        private static void TestDirtyRect()
+        {
+            var go = new GameObject("DirtyRectTerrain");
+            var terrain = go.AddComponent<ParticleTerrain>();
+            terrain.Generate(20, 12);
+
+            var texField = typeof(ParticleTerrain).GetField("_texture", BindingFlags.Instance | BindingFlags.NonPublic);
+            var gridField = typeof(ParticleTerrain).GetField("_grid", BindingFlags.Instance | BindingFlags.NonPublic);
+            var tex = texField == null ? null : texField.GetValue(terrain) as Texture2D;
+            var grid = gridField == null ? null : gridField.GetValue(terrain) as ParticleSandbox.ParticleGrid;
+            Check("L8 取到地形纹理与网格", tex != null && grid != null,
+                tex == null ? "_texture 为空" : $"{tex.width}×{tex.height}");
+            if (tex == null || grid == null) return;
+
+            int totalCells = terrain.Width * terrain.Height;
+            int row = ParticleTerrain.GroundY - 1; // 地表那一行，玩家脚下
+
+            // 1) 一次横斩只该动几格：证明走的是局部重绘，不是整图。
+            //    起点取 x=6：避开 x=0/5/10 的金属列（劲压 3.5 打不动金属，会一格都不碎）。
+            terrain.ResetRenderStats();
+            terrain.ApplyImpact(6, row, 3.5f, DamageShape.Horizontal, 4, 1, 0);
+            int painted = terrain.LastRefreshCells;
+            Check("L8 单次横斩只重绘少数格", painted > 0 && painted <= 8,
+                $"重绘 {painted} 格 / 全场 {totalCells} 格");
+
+            // 2) 破坏后逐像素一致
+            int diffBreak = CountPixelDiffAfterFull(terrain, tex);
+            Check("L8 破坏后脏区结果与全量重绘逐像素一致", diffBreak == 0, $"不一致像素 {diffBreak}");
+
+            // 2b) 防「两边都是空的」假通过：首格应变成碎屑亮黄，远处完好格仍是土色。
+            var px = tex.GetPixels32();
+            int ppc = ParticleTerrain.PixelsPerCell;
+            int texW = tex.width;
+            var hitPx = px[(row * ppc + ppc / 2) * texW + (6 * ppc + ppc / 2)];
+            var farPx = px[(row * ppc + ppc / 2) * texW + (17 * ppc + ppc / 2)];
+            Check("L8 纹理内容真的变了（首格碎屑黄 / 远处土色）",
+                hitPx.a == 255 && hitPx.r > 200 && farPx.a == 255 && farPx.r == 115,
+                $"首格 {hitPx.r},{hitPx.g},{hitPx.b},{hitPx.a} / 远处 {farPx.r},{farPx.g},{farPx.b},{farPx.a}");
+
+            // 3) 碎屑淡出：Age 每拍都改颜色，漏标就会卡在亮黄那一帧。
+            for (int i = 0; i < 3; i++) terrain.StepDebrisLife();
+            int diffFade = CountPixelDiffAfterFull(terrain, tex);
+            Check("L8 碎屑淡出期间脏区结果与全量一致", diffFade == 0, $"不一致像素 {diffFade}");
+
+            // 4) 重力搬动：碎屑换格时出发格与落点格两侧都要重画。
+            SetTerrainCell(terrain, 3, 8, new ParticleSandbox.Particle(ParticleSandbox.ParticleKind.Debris));
+            terrain.StepGravity();
+            terrain.StepGravity();
+            int diffGravity = CountPixelDiffAfterFull(terrain, tex);
+            Check("L8 碎屑重力搬动后脏区结果与全量一致", diffGravity == 0, $"不一致像素 {diffGravity}");
+
+            // 5) 没有脏格时不该产生重绘（重力步进绝大多数拍属于这种情况）。
+            for (int i = 0; i < ParticleSandbox.ParticleGrid.DebrisLifetime + 1; i++)
+            {
+                terrain.StepGravity();
+                terrain.StepDebrisLife();
+            }
+            int callsBefore = terrain.RefreshCalls;
+            int movedStill = terrain.StepGravity();
+            Check("L8 无变化的一拍不重绘",
+                movedStill == 0 && terrain.RefreshCalls == callsBefore,
+                $"移动 {movedStill}、重绘次数 {callsBefore}→{terrain.RefreshCalls}");
+
+            // 6) 脏格去重：同一格连续标脏只算一次。
+            grid.ClearDirty();
+            grid.MarkDirty(1, 1);
+            grid.MarkDirty(1, 1);
+            grid.MarkDirty(2, 1);
+            Check("L8 同一格重复标脏只算一次", grid.DirtyCount == 2, $"脏格 {grid.DirtyCount}");
+
+            // 7) 全量重绘后脏区必须清空，否则下次会白重画一遍。
+            terrain.RefreshAll();
+            Check("L8 全量重绘后脏区清空", grid.DirtyCount == 0, $"残留脏格 {grid.DirtyCount}");
+        }
+
+        // 先抓当前纹理，再强制全量重绘，逐像素比对，返回不一致的像素数。
+        private static int CountPixelDiffAfterFull(ParticleTerrain terrain, Texture2D tex)
+        {
+            var local = tex.GetPixels32();
+            terrain.RefreshAll();
+            var full = tex.GetPixels32();
+            int diff = 0;
+            for (int i = 0; i < local.Length; i++)
+            {
+                var a = local[i];
+                var b = full[i];
+                if (a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a) diff++;
+            }
+            return diff;
         }
 
         // 粒子规模/性能压测：纯逻辑层，不建 Texture2D、不进渲染，避免把画面帧率问题混进来。

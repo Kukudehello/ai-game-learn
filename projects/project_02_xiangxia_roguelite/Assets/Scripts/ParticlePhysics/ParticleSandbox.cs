@@ -90,11 +90,51 @@ namespace ParticleSandbox
         public readonly int Height;
         private readonly Particle[] _cells;
 
+        // ── 脏区追踪（L8《承重》）────────────────────────────────────────────
+        // 渲染层每次全量重绘是 128×48=6144 像素，而一次攻击只动几格。这里记录「自上次
+        // 消费以来哪些格被改过」，让渲染层只重画这些格。三个必须标脏的来源：
+        //   ① Set() 换粒子（破坏/重力搬动/碎屑消失）——在 Set 内部统一标；
+        //   ② ApplyImpact 原地改 Damage/Toughness/DentCount（不走 Set）；
+        //   ③ StepDebrisLife 的 Age++（碎屑颜色随寿命连续变，漏标就会卡在亮黄）。
+        // 用 bool[] 去重防止同一格重复入列，列表本身复用不新建。
+        private readonly bool[] _dirtyMask;
+        private readonly List<Coord> _dirtyCells = new List<Coord>();
+
         public ParticleGrid(int width, int height)
         {
             Width = width;
             Height = height;
             _cells = new Particle[width * height];
+            _dirtyMask = new bool[width * height];
+        }
+
+        // 待重绘格数（渲染层消费前读取）。
+        public int DirtyCount { get { return _dirtyCells.Count; } }
+
+        public void MarkDirty(int x, int y)
+        {
+            if (x < 0 || x >= Width || y < 0 || y >= Height) return;
+            int i = Index(x, y);
+            if (_dirtyMask[i]) return;
+            _dirtyMask[i] = true;
+            _dirtyCells.Add(new Coord(x, y));
+        }
+
+        // 把待重绘格追加到调用方复用的列表里（不分配）。
+        public void CopyDirtyTo(List<Coord> into)
+        {
+            if (into == null) return;
+            for (int i = 0; i < _dirtyCells.Count; i++) into.Add(_dirtyCells[i]);
+        }
+
+        public void ClearDirty()
+        {
+            for (int i = 0; i < _dirtyCells.Count; i++)
+            {
+                var c = _dirtyCells[i];
+                _dirtyMask[Index(c.X, c.Y)] = false;
+            }
+            _dirtyCells.Clear();
         }
 
         private int Index(int x, int y) { return y * Width + x; }
@@ -109,6 +149,7 @@ namespace ParticleSandbox
         {
             if (x < 0 || x >= Width || y < 0 || y >= Height) throw new ArgumentOutOfRangeException();
             _cells[Index(x, y)] = p;
+            MarkDirty(x, y);
         }
 
         public void FillRow(int y, Func<Particle> factory)
@@ -230,6 +271,10 @@ namespace ParticleSandbox
                 // 空气不消耗威力：隔着空洞仍能打到后面的实心格。
                 if (p == null || p.Kind == ParticleKind.Empty) continue;
 
+                // 这一格无论最后是碎、还是只被扣血/硬化，外观都可能变；原地字段修改
+                // 不走 Set，因此在这里统一标脏（MarkDirty 自带去重，不影响性能）。
+                MarkDirty(c.X, c.Y);
+
                 // 实心基底终止整条链：既不破也不往后传。
                 if (p.Kind == ParticleKind.Bedrock)
                 {
@@ -304,6 +349,7 @@ namespace ParticleSandbox
                 int before = n.DentCount / 3;
                 n.Toughness = Math.Min(n.HardeningCap, n.Toughness + n.HardeningRate);
                 n.DentCount++;
+                MarkDirty(path[j].X, path[j].Y); // 余波夯实的是路径后面的格，不在上面的循环里
                 result.Hardened++;
                 if (n.DentCount / 3 > before) result.Dents++;
                 return;
@@ -367,6 +413,8 @@ namespace ParticleSandbox
                     var p = At(x, y);
                     if (p == null || p.Kind != ParticleKind.Debris) continue;
                     p.Age++;
+                    // 碎屑颜色随 Age 连续淡出：不标脏的话前 1.4 秒会一直停在最亮的一帧。
+                    MarkDirty(x, y);
                     if (p.Age < lifetime) continue;
                     Set(x, y, null);
                     removed++;

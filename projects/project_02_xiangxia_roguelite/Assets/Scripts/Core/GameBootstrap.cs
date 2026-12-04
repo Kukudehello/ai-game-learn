@@ -65,6 +65,8 @@ namespace Xiangxia.Greybox
         private float _noticeUntil;
 
         private Text _hudText;
+        private Text _debugText;                // 调试块单独一块文本，固定屏幕左下，不参与主 HUD 排版
+        private string _lastInput = "";         // 最近一次按键（Input.inputString），只在调试面板显示
         private AttackTrail _attackTrail;
         private int _seed = 42;
 
@@ -155,23 +157,49 @@ namespace Xiangxia.Greybox
             var canvas = canvasGo.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvasGo.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+            // 固定像素字号在 1080p 上刚好，但编辑器默认的小 Game 视图里最后几行会被裁掉
+            // （调试块原本就在末尾，表现成「按了 F1 没有提示」）。改成跟随屏幕缩放。
+            var scaler = canvasGo.AddComponent<UnityEngine.UI.CanvasScaler>();
+            scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.5f;
 
-            var textGo = new GameObject("HUD Text");
-            textGo.transform.SetParent(canvasGo.transform, false);
-            _hudText = textGo.AddComponent<Text>();
-            _hudText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (_hudText.font == null)
-                _hudText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            _hudText.fontSize = 16;
-            _hudText.lineSpacing = 1.25f;
-            _hudText.color = Color.white;
-            _hudText.alignment = TextAnchor.UpperLeft;
-            var rect = _hudText.rectTransform;
-            rect.anchorMin = new Vector2(0f, 1f);
-            rect.anchorMax = new Vector2(1f, 1f);
-            rect.pivot = new Vector2(0f, 1f);
-            rect.anchoredPosition = new Vector2(12f, -12f);
-            rect.sizeDelta = new Vector2(-24f, 760f);
+            _hudText = CreateHudText(canvasGo.transform, "HUD Text", 16, TextAnchor.UpperLeft,
+                new Vector2(0f, 1f), new Vector2(12f, -12f), new Vector2(-24f, 1000f));
+            // 主 HUD 横向铺满，长句不折行（行数固定，方便判断有没有被裁）
+            var hudRect = _hudText.rectTransform;
+            hudRect.anchorMin = new Vector2(0f, 1f);
+            hudRect.anchorMax = new Vector2(1f, 1f);
+
+            // 调试块独立定位在左下角：主 HUD 行数会随阶段增减，把调试提示挂在末尾必然被挤出屏幕。
+            _debugText = CreateHudText(canvasGo.transform, "HUD Debug", 14, TextAnchor.LowerLeft,
+                new Vector2(0f, 0f), new Vector2(12f, 12f), new Vector2(1000f, 220f));
+            _debugText.enabled = false;
+        }
+
+        private static Text CreateHudText(Transform parent, string name, int fontSize, TextAnchor anchor,
+            Vector2 pivot, Vector2 anchoredPos, Vector2 sizeDelta)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var text = go.AddComponent<Text>();
+            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (text.font == null)
+                text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            text.fontSize = fontSize;
+            text.lineSpacing = 1.25f;
+            text.color = Color.white;
+            text.alignment = anchor;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            var rect = text.rectTransform;
+            rect.anchorMin = pivot;
+            rect.anchorMax = pivot;
+            rect.pivot = pivot;
+            rect.anchoredPosition = anchoredPos;
+            rect.sizeDelta = sizeDelta;
+            return text;
         }
 
         private void StartRun(bool resetCultivation = true)
@@ -288,9 +316,25 @@ namespace Xiangxia.Greybox
             }
 
             _choosing = true;
-            _runStatus = "选择功法开始新局（按 1/2/3）：" +
-                string.Join(" / ", _offerChoices.ConvertAll(id => GameDatabase.ArtBooks[id].Name));
-            _lastResult = "按 1/2/3 选一本功法，选完才开始新局。";
+            // 候选必须带编号：原来只印「青锋剑诀 / 长柄通诀」，玩家无法判断「2」对应哪本，
+            // 选完也看不出拿到的是不是自己按的那本（D03 验收时被读成「按 1 和按 2 都一样」）。
+            var labels = new List<string>();
+            for (int i = 0; i < _offerChoices.Count; i++)
+                labels.Add($"{i + 1}) {GameDatabase.ArtBooks[_offerChoices[i]].Name}");
+            _runStatus = "选择功法开始新局：" + string.Join("   ", labels);
+            _lastResult = $"按 1–{_offerChoices.Count} 选一本功法，选完才开始新局。";
+        }
+
+        // 选择阶段的按键入口：越界给出「只有几本」的明确提示，而不是静默无反应。
+        private void TryConfirmOffer(int index)
+        {
+            if (!_choosing) return;
+            if (index < 0 || index >= _offerChoices.Count)
+            {
+                _lastResult = $"只提供 {_offerChoices.Count} 本功法，请按 1–{_offerChoices.Count}";
+                return;
+            }
+            ConfirmOffer(index);
         }
 
         private void ConfirmOffer(int index)
@@ -304,7 +348,7 @@ namespace Xiangxia.Greybox
             _bookIndex = 0;
             _choosing = false;
             StartRun();
-            _lastResult = $"已选 {GameDatabase.ArtBooks[bookId].Name}，新一局开始（{MapLevelLabel()}）。敌人 {_enemies.Count} 只。";
+            _lastResult = $"已选 {index + 1}) {GameDatabase.ArtBooks[bookId].Name}，新一局开始（{MapLevelLabel()}）。敌人 {_enemies.Count} 只。";
         }
 
         private void ClearEnemies()
@@ -418,14 +462,17 @@ namespace Xiangxia.Greybox
             if (_props != null) _props.Step(Time.deltaTime);
             RefreshPropStateLine();
 
+            // 只给调试面板用：验收时能一眼分清「键没收到」和「收到了但被规则挡掉」。
+            if (Input.inputString.Length > 0) _lastInput = Input.inputString;
+
             if (_notice != null && Time.time >= _noticeUntil) _notice = null;
 
             // 三选一阶段：只响应 1/2/3 选功法，其余输入与战斗逻辑全部冻结（决策 3：本局中途不换）。
             if (_choosing)
             {
-                if (Input.GetKeyDown(KeyCode.Alpha1)) ConfirmOffer(0);
-                if (Input.GetKeyDown(KeyCode.Alpha2)) ConfirmOffer(1);
-                if (Input.GetKeyDown(KeyCode.Alpha3)) ConfirmOffer(2);
+                if (Input.GetKeyDown(KeyCode.Alpha1)) TryConfirmOffer(0);
+                if (Input.GetKeyDown(KeyCode.Alpha2)) TryConfirmOffer(1);
+                if (Input.GetKeyDown(KeyCode.Alpha3)) TryConfirmOffer(2);
                 UpdateHud();
                 return;
             }
@@ -527,16 +574,47 @@ namespace Xiangxia.Greybox
             return _cultivation.TryGetValue(id, out var s) ? s : null;
         }
 
+        // 武器是独立装备，但只有和当前功法同类别才能放出招式（Attack 里有硬校验）。
+        // 所以切武器也必须按类别拦：不拦的话会出现「HUD 武器名变了、一按空格就类别不匹配」，
+        // 表现上 1/2 像没反应、3/4 像没书，三种情况混在一起没法验收。
         private void SelectWeapon(string id)
         {
+            var book = GameDatabase.ArtBooks[_carriedBooks[_bookIndex]];
+            var weapon = GameDatabase.Weapons[id];
+            if (book.Category != weapon.Category)
+            {
+                _lastResult = $"无法切换：{weapon.Name} 是{CategoryLabel(weapon.Category)}类，当前功法《{book.Name}》是{CategoryLabel(book.Category)}类";
+                return;
+            }
             _weaponId = id;
             ValidateMove();
             _lastResult = "切换武器：" + GameDatabase.Weapons[id].Name;
         }
 
+        private static string CategoryLabel(WeaponCategory cat)
+        {
+            switch (cat)
+            {
+                case WeaponCategory.Sword: return "剑";
+                case WeaponCategory.Staff: return "棍棒";
+                default: return "拳";
+            }
+        }
+
         private void SwitchBook()
         {
-            if (_carriedBooks.Count == 0) return;
+            if (_carriedBooks.Count == 0)
+            {
+                _lastResult = "没有携带功法";
+                return;
+            }
+            // 一局只带一本（ConfirmOffer 会替换全部），所以 Tab 在新局里天然没有对象。
+            // 静默无反应会被读成「Tab 坏了」，这里明说原因。
+            if (_carriedBooks.Count == 1)
+            {
+                _lastResult = "只带 1 本功法，暂无可切换（多本需死亡保留后携带）";
+                return;
+            }
             _bookIndex = (_bookIndex + 1) % _carriedBooks.Count;
             string bookId = _carriedBooks[_bookIndex];
             var book = GameDatabase.ArtBooks[bookId];
@@ -900,6 +978,27 @@ namespace Xiangxia.Greybox
             RefreshPropStateLine();
             if (_hudText == null) return;
             _hudText.text = BuildHudText();
+            if (_debugText != null)
+            {
+                _debugText.enabled = _debugPanel;
+                if (_debugPanel) _debugText.text = BuildDebugText();
+            }
+        }
+
+        // 调试块：固定左下角，不占主 HUD 的行。带「上次按键」——验收时按键没反应，
+        // 先看这一行能立刻分清「键没收到」还是「收到了但被规则挡掉」。
+        private string BuildDebugText()
+        {
+            string pos = _player == null ? "-" : $"{_player.GridX},{_player.GridY}";
+            string grid = _particleTerrain != null
+                ? _particleTerrain.Width + "×" + _particleTerrain.Height
+                : "-";
+            string key = string.IsNullOrEmpty(_lastInput) ? "-" : _lastInput.Replace("\b", "<BS>");
+            return
+                "【调试 F1】\n" +
+                $"位置 ({pos}) | 死亡 {_deaths} | 解锁池 {_meta.Unlocked.Count} 本 | 上次按键 {key}\n" +
+                $"网格 {grid} | FPS {_fps:F0}（编辑器帧率，非打包性能） | 跟随相机 {(_cameraFollow ? "开" : "关")}\n" +
+                "F 注入500经验 | G 设6层 | H 解锁下一本 | F2 跟随相机 | Backspace 手动死亡";
         }
 
         // L4《明牌》：HUD 固定三块——【状态】看清当前盘面、【本击】看清这一下打出了什么、
@@ -946,19 +1045,9 @@ namespace Xiangxia.Greybox
 
             string controls = "【操作】\n" + HudControls();
 
-            string text = "仙侠横板 roguelite 灰盒 v0.39\n" +
+            string text = "仙侠横板 roguelite 灰盒 v0.42\n" +
                 "──────────────────────\n" +
                 state + "\n" + hit + "\n" + run + "\n" + controls;
-
-            if (_debugPanel)
-            {
-                text +=
-                    "\n【调试 F1】\n" +
-                    $"位置 ({_player.GridX},{_player.GridY}) | 死亡 {_deaths} | 解锁池 {_meta.Unlocked.Count} 本\n" +
-                    $"网格 {(_particleTerrain != null ? _particleTerrain.Width + "×" + _particleTerrain.Height : "-")} | " +
-                    $"FPS {_fps:F0}（编辑器帧率，非打包性能） | 跟随相机 {(_cameraFollow ? "开" : "关")}\n" +
-                    "F 注入500经验 | G 设6层 | H 解锁下一本 | F2 跟随相机 | Backspace 手动死亡\n";
-            }
 
             return text;
         }
@@ -968,7 +1057,7 @@ namespace Xiangxia.Greybox
         private string HudControls()
         {
             if (_choosing)
-                return "1 / 2 / 3   选功法开局（选完才进战斗）\n" +
+                return $"1 – {Mathf.Max(1, _offerChoices.Count)}   按编号选功法开局（编号见【本局】）\n" +
                        "F1          调试面板\n";
 
             if (_victory)
@@ -984,8 +1073,8 @@ namespace Xiangxia.Greybox
                 $"跳跃中+Shift 身法 {PlayerController.ComputeDodgeDistance(_player.DodgeDistance, _player.CurrentArtBonus, false, true):F0} 格\n" +
                 "空格        释放（给功法加经验）\n" +
                 "Q W E R     切 4 个招式槽\n" +
-                "1 / 2 / 3 / 4   切剑 / 棍 / 棒 / 拳\n" +
-                "Tab         切功法（自动切对应武器）\n" +
+                "1 / 2 / 3 / 4   切剑 / 棍 / 棒 / 拳（需与功法同类）\n" +
+                "Tab         切功法（一局只带 1 本时无对象）\n" +
                 "X           光标切库存心法 | C / V 装 / 卸\n" +
                 "N           清场后进下一层\n" +
                 "F1          调试面板\n";
