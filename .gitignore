@@ -2,6 +2,9 @@
 .workbuddy/
 temp/
 
+# Skill 沉淀仓库是独立的 git 仓库，不嵌套进主工程
+game-dev-skills/
+
 # Unity / 团结引擎生成目录
 **/Library/
 **/Temp/
